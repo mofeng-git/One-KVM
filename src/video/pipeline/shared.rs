@@ -524,6 +524,7 @@ pub struct SharedVideoPipeline {
     capture_keep_alive: crate::video::capture_keep_alive::CaptureKeepAlive,
     pub(crate) snapshot_slot: crate::video::snapshot::SnapshotSlot,
     config: RwLock<SharedVideoPipelineConfig>,
+    subscriber_queue_depth: usize,
     subscribers: ParkingRwLock<Vec<Arc<VideoSubscriber>>>,
     stats: ParkingMutex<SharedVideoPipelineStats>,
     frame_mailbox: FrameMailboxHandle,
@@ -593,10 +594,25 @@ impl SharedVideoPipeline {
         let (encoder_done_tx, encoder_done_rx) = watch::channel(true);
         let (h264_profile_tx, h264_profile_rx) = watch::channel(None);
 
+        let subscriber_queue_depth = std::env::var("ONE_KVM_FRAME_QUEUE")
+            .ok()
+            .and_then(|depth| depth.parse::<usize>().ok())
+            .map(|depth| depth.clamp(1, 8))
+            .unwrap_or_else(|| {
+                // RKMPP can produce bursts that briefly outpace the transport.
+                #[cfg(all(target_os = "linux", feature = "rkmpp"))]
+                if config.encoder_backend == Some(EncoderBackend::Rkmpp)
+                    || dmabuf::eligible(&config)
+                {
+                    return 3;
+                }
+                1
+            });
         let pipeline = Arc::new(Self {
             capture_keep_alive,
             snapshot_slot: Default::default(),
             config: RwLock::new(config),
+            subscriber_queue_depth,
             subscribers: ParkingRwLock::new(Vec::new()),
             stats: ParkingMutex::new(SharedVideoPipelineStats::default()),
             frame_mailbox: Arc::new(ParkingMutex::new(None)),
@@ -682,7 +698,7 @@ impl SharedVideoPipeline {
 
     /// Subscribe to encoded frames
     pub fn subscribe(&self) -> EncodedVideoFrameReceiver {
-        let (tx, rx) = mpsc::channel(1);
+        let (tx, rx) = mpsc::channel(self.subscriber_queue_depth);
         if let Some(frame) = self.bootstrap_frame.read().clone() {
             let batch: EncodedBatch = vec![frame].into();
             let _ = tx.try_send(batch);
