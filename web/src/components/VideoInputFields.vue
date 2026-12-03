@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertTriangle, RefreshCw } from 'lucide-vue-next'
 import type { VideoDevice, VideoFormat, VideoResolution } from '@/api'
@@ -34,6 +35,12 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+// 当前帧率不在设备上报的列表里时也要能显示出来（否则下拉框显示为空）
+const fpsChoices = computed(() => {
+  if (props.fps === null || props.fpsOptions.includes(props.fps)) return props.fpsOptions
+  return [...props.fpsOptions, props.fps].sort((a, b) => b - a)
+})
 </script>
 
 <template>
@@ -166,7 +173,7 @@ const { t } = useI18n()
             <SelectValue :placeholder="t('videoInput.selectFps')" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem v-for="item in fpsOptions" :key="item" :value="String(item)">
+            <SelectItem v-for="item in fpsChoices" :key="item" :value="String(item)">
               {{ formatFpsLabel(item) }}
             </SelectItem>
           </SelectContent>

@@ -107,6 +107,8 @@ export function useVideoDeviceConfiguration(options: Options) {
 
   function chooseResolution() {
     if (isSourceFollowing.value) return
+    // 设备列表还没加载出来时不要清空当前选择（否则下拉框显示空）
+    if (!availableResolutions.value.length) return
     const current = options.selection.resolution.value
     if (availableResolutions.value.some(item => `${item.width}x${item.height}` === current)) return
     const preferred = availableResolutions.value.find(item => item.width === 1920 && item.height === 1080)
@@ -117,6 +119,8 @@ export function useVideoDeviceConfiguration(options: Options) {
 
   function chooseFps() {
     if (isSourceFollowing.value) return
+    // 同上：能力列表为空时保持原值，别把 fps 清成 null
+    if (!availableFps.value.length) return
     const current = options.selection.fps.value
     if (current !== null && availableFps.value.includes(current)) return
     options.selection.fps.value = availableFps.value.includes(30) ? 30 : availableFps.value[0] ?? null
@@ -140,6 +144,11 @@ export function useVideoDeviceConfiguration(options: Options) {
   })
   watch(() => options.selection.format.value, chooseResolution)
   watch(() => options.selection.resolution.value, chooseFps)
+  // 设备/能力列表是异步加载的：加载完成后重新校验一次，避免下拉框停在空状态
+  watch([availableResolutions, availableFps], () => {
+    chooseResolution()
+    chooseFps()
+  })
   watch([() => options.active.value, isSourceFollowing], syncPolling)
 
   const { on, off, connect } = useWebSocket()
