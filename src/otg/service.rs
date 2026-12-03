@@ -4,7 +4,7 @@ use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info, warn};
 use typeshare::typeshare;
 
-use super::bridge::NetworkBridgeRuntime;
+use super::bridge::{run_command, NetworkBridgeRuntime};
 use super::manager::{wait_for_hid_devices, GadgetDescriptor, OtgGadgetManager};
 use super::msd::{MsdFunction, MsdInquiryStrings, MsdLunConfig};
 use crate::config::{
@@ -580,7 +580,14 @@ impl OtgService {
             return Err(cleanup_manager_or_combine(&mut manager, error));
         }
 
-        if let Err(e) = manager.bind(&udc) {
+        if let Err(e) = manager.bind_with(&udc, |gadget_path| {
+            // Windows can query link state while the bridge is still being configured.
+            if let Some(interface) = network_func.as_ref().and_then(|net| net.interface_name(gadget_path).ok()) {
+                if let Err(error) = run_command("ip", &["link", "set", "dev", &interface, "up"]) {
+                    warn!(%interface, %error, "Could not bring up OTG link before bridge activation");
+                }
+            }
+        }) {
             let error = format!("Failed to bind gadget to UDC {}: {}", udc, e);
             self.state.write().await.error = Some(error.clone());
             return Err(cleanup_manager_or_combine(&mut manager, error));

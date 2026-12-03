@@ -227,11 +227,20 @@ impl OtgGadgetManager {
     }
 
     pub fn bind(&mut self, udc: &str) -> Result<()> {
+        self.bind_with(udc, |_| {})
+    }
+
+    pub(super) fn bind_with(
+        &mut self,
+        udc: &str,
+        after_bind: impl FnOnce(&std::path::Path),
+    ) -> Result<()> {
         self.recreate_config_links()?;
 
         debug!("Binding gadget to UDC: {}", udc);
         write_file(&self.gadget_path.join("UDC"), &udc)?;
         self.bound_udc = Some(udc.to_string());
+        after_bind(&self.gadget_path);
         std::thread::sleep(std::time::Duration::from_millis(REBIND_DELAY_MS));
 
         Ok(())
@@ -306,9 +315,20 @@ impl OtgGadgetManager {
             &self.gadget_path.join("idVendor"),
             &format!("0x{:04x}", self.descriptor.vendor_id),
         )?;
+        // Windows caches Microsoft OS descriptor availability by VID, PID and
+        // device version. Distinct network modes need distinct cache entries.
+        let pid_offset = self
+            .functions
+            .iter()
+            .map(|f| f.product_id_offset())
+            .max()
+            .unwrap_or(0);
         write_file(
             &self.gadget_path.join("idProduct"),
-            &format!("0x{:04x}", self.descriptor.product_id),
+            &format!(
+                "0x{:04x}",
+                self.descriptor.product_id.wrapping_add(pid_offset)
+            ),
         )?;
         write_file(
             &self.gadget_path.join("bcdDevice"),

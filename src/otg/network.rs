@@ -58,11 +58,35 @@ impl NetworkFunction {
     pub fn mode(&self) -> OtgNetworkDriverMode {
         self.mode
     }
+
+    fn os_descriptor(&self, function_path: &Path) -> Option<(&'static str, PathBuf)> {
+        match self.mode {
+            OtgNetworkDriverMode::Rndis => {
+                Some(("RNDIS", function_path.join("os_desc/interface.rndis")))
+            }
+            OtgNetworkDriverMode::Ncm => {
+                let path = function_path.join("os_desc/interface.ncm");
+                // Some vendor kernels provide CDC-NCM without MS OS descriptors.
+                path.join("compatible_id")
+                    .exists()
+                    .then_some(("WINNCM", path))
+            }
+            OtgNetworkDriverMode::Ecm => None,
+        }
+    }
 }
 
 impl GadgetFunction for NetworkFunction {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn product_id_offset(&self) -> u16 {
+        match self.mode {
+            OtgNetworkDriverMode::Rndis => 0,
+            OtgNetworkDriverMode::Ncm => 1,
+            OtgNetworkDriverMode::Ecm => 2,
+        }
     }
 
     fn create(&self, gadget_path: &Path) -> Result<()> {
@@ -77,21 +101,17 @@ impl GadgetFunction for NetworkFunction {
             &format!("okvm-{}%d", self.mode.function_name()),
         );
 
-        if self.mode == OtgNetworkDriverMode::Rndis {
-            write_file(&gadget_path.join("bDeviceClass"), "0xEF")?;
-            write_file(&gadget_path.join("bDeviceSubClass"), "0x02")?;
-            write_file(&gadget_path.join("bDeviceProtocol"), "0x01")?;
-            write_file(&gadget_path.join("os_desc/use"), "1")?;
+        // Advertise Interface Association Descriptors for the CDC composite device.
+        write_file(&gadget_path.join("bDeviceClass"), "0xEF")?;
+        write_file(&gadget_path.join("bDeviceSubClass"), "0x02")?;
+        write_file(&gadget_path.join("bDeviceProtocol"), "0x01")?;
+
+        if let Some((compatible_id, descriptor_path)) = self.os_descriptor(&function_path) {
             write_file(&gadget_path.join("os_desc/b_vendor_code"), "0xcd")?;
             write_bytes(&gadget_path.join("os_desc/qw_sign"), b"MSFT100")?;
-            write_file(
-                &function_path.join("os_desc/interface.rndis/compatible_id"),
-                "RNDIS",
-            )?;
-            write_file(
-                &function_path.join("os_desc/interface.rndis/sub_compatible_id"),
-                "5162001",
-            )?;
+            write_file(&descriptor_path.join("compatible_id"), compatible_id)?;
+            write_file(&descriptor_path.join("sub_compatible_id"), "5162001")?;
+            write_file(&gadget_path.join("os_desc/use"), "1")?;
         }
 
         debug!(
@@ -110,7 +130,7 @@ impl GadgetFunction for NetworkFunction {
         if !config_link.exists() {
             create_symlink(&function_path, &config_link)?;
         }
-        if self.mode == OtgNetworkDriverMode::Rndis {
+        if self.os_descriptor(&function_path).is_some() {
             let os_desc_link = gadget_path.join("os_desc/c.1");
             if !os_desc_link.exists() {
                 create_symlink(config_path, &os_desc_link)?;
@@ -121,7 +141,7 @@ impl GadgetFunction for NetworkFunction {
 
     fn unlink(&self, config_path: &Path) -> Result<()> {
         let mut errors = Vec::new();
-        if self.mode == OtgNetworkDriverMode::Rndis {
+        if self.mode != OtgNetworkDriverMode::Ecm {
             if let Some(gadget_path) = config_path.parent().and_then(Path::parent) {
                 if let Err(error) = remove_file(&gadget_path.join("os_desc/c.1")) {
                     errors.push(error.to_string());
@@ -192,5 +212,21 @@ mod tests {
     fn network_function_uses_selected_driver_name() {
         let function = NetworkFunction::new(0, &OtgNetworkConfig::default()).unwrap();
         assert_eq!(function.name(), "ncm.usb0");
+    }
+
+    #[test]
+    fn ncm_enables_windows_descriptor_only_when_configfs_exposes_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let function = NetworkFunction::new(0, &OtgNetworkConfig::default()).unwrap();
+        let function_path = function.function_path(temp.path());
+        assert!(function.os_descriptor(&function_path).is_none());
+
+        let descriptor_path = function_path.join("os_desc/interface.ncm");
+        fs::create_dir_all(&descriptor_path).unwrap();
+        fs::write(descriptor_path.join("compatible_id"), "").unwrap();
+        assert_eq!(
+            function.os_descriptor(&function_path),
+            Some(("WINNCM", descriptor_path))
+        );
     }
 }
