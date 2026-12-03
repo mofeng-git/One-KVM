@@ -11,7 +11,7 @@ use super::function::GadgetFunction;
 use super::hid::HidFunction;
 use super::msd::{MsdFunction, MsdInquiryStrings};
 use super::network::NetworkFunction;
-use crate::config::OtgNetworkConfig;
+use crate::config::{OtgNetworkConfig, OtgNetworkDriverMode};
 use crate::error::{AppError, Result};
 
 const REBIND_DELAY_MS: u64 = 300;
@@ -149,7 +149,13 @@ impl OtgGadgetManager {
     pub fn add_network(&mut self, config: &OtgNetworkConfig) -> Result<NetworkFunction> {
         let func = NetworkFunction::new(self.network_instance, config)?;
         let func_clone = func.clone();
-        self.add_function(Box::new(func))?;
+        if config.driver_mode == OtgNetworkDriverMode::Rndis {
+            // ConfigFS assigns interface numbers in link order. Windows RNDIS
+            // can report Code 10 when the function is not the first interface.
+            self.functions.insert(0, Box::new(func));
+        } else {
+            self.add_function(Box::new(func))?;
+        }
         self.network_instance += 1;
         Ok(func_clone)
     }
@@ -510,6 +516,23 @@ mod tests {
                 ["uac1.usb0", "hid.usb0", "mass_storage.usb0"]
             );
         }
+    }
+
+    #[test]
+    fn rndis_precedes_other_functions_in_registration_order() {
+        let mut manager = OtgGadgetManager::new();
+        manager.add_uac(48000, 2).unwrap();
+        manager.add_keyboard(false).unwrap();
+        manager.add_network(&OtgNetworkConfig::default()).unwrap();
+        manager
+            .add_network(&OtgNetworkConfig {
+                driver_mode: OtgNetworkDriverMode::Rndis,
+                ..OtgNetworkConfig::default()
+            })
+            .unwrap();
+
+        let names: Vec<_> = manager.functions.iter().map(|func| func.name()).collect();
+        assert_eq!(names, ["rndis.usb1", "uac1.usb0", "hid.usb0", "ncm.usb0"]);
     }
 
     #[test]
