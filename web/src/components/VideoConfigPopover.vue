@@ -33,21 +33,24 @@ import { toConfigFps } from '@/lib/fps'
 import { formatVideoDeviceLabel } from '@/lib/video-device-label'
 import { useConfigStore } from '@/stores/config'
 import { useVideoDeviceConfiguration } from '@/composables/useVideoDeviceConfiguration'
+import { isWebCodecsAvailable } from '@/composables/useH264Direct'
 import type { VideoRotation } from '@/composables/useVideoScaling'
 import VideoInputFields from '@/components/VideoInputFields.vue'
 
 export type VideoMode = 'mjpeg' | 'h264' | 'h265' | 'vp8' | 'vp9'
+export type ConsoleVideoMode = VideoMode | 'h264-direct'
 
 const props = defineProps<{
   open: boolean
   videoMode: VideoMode
+  directH264?: boolean
   videoRotation: VideoRotation
   side?: 'top' | 'right' | 'bottom' | 'left'
 }>()
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
-  (e: 'update:videoMode', value: VideoMode): void
+  (e: 'update:videoMode', value: ConsoleVideoMode): void
   (e: 'update:videoRotation', value: VideoRotation): void
 }>()
 
@@ -75,7 +78,7 @@ const videoParamWarningMessage = computed(() => codecLockSources.value
 const isCodecLocked = computed(() => !!codecLockSources.value)
 
 function isCodecOptionDisabled(codecId: string): boolean {
-  return !isBrowserSupported(codecId) ||
+  return (isCodecLocked.value && codecId !== props.videoMode) || !isBrowserSupported(codecId) ||
     (!!constraints.value && !constraints.value.allowed_codecs.includes(codecId))
 }
 
@@ -247,6 +250,12 @@ const selectedCodecInfo = computed(() => {
   return codec || null
 })
 
+const directH264Available = computed(() => isWebCodecsAvailable() &&
+  availableCodecs.value.some(codec => codec.id === 'h264') &&
+  (!constraints.value || constraints.value.allowed_codecs.includes('h264')) &&
+  (!isCodecLocked.value || props.videoMode === 'h264'),
+)
+
 // Load devices
 async function loadDevices() {
   loadingDevices.value = true
@@ -317,12 +326,13 @@ function syncFromCurrentIfChanged() {
 function handleVideoModeChange(mode: unknown) {
   if (typeof mode !== 'string') return
 
-  if (constraints.value?.allowed_codecs?.length && !constraints.value.allowed_codecs.includes(mode)) {
+  const codec = mode === 'h264-direct' ? 'h264' : mode
+  if (constraints.value?.allowed_codecs?.length && !constraints.value.allowed_codecs.includes(codec)) {
     toast.error(constraints.value.reason || t('actionbar.selectMode'))
     return
   }
 
-  emit('update:videoMode', mode as VideoMode)
+  emit('update:videoMode', mode as ConsoleVideoMode)
 }
 
 function findFirstSelectableFormat(
@@ -545,13 +555,13 @@ watch(
               <HelpTooltip :content="t('actionbar.videoModeHint')" icon-size="sm" side="right" />
             </div>
             <Select
-              :model-value="props.videoMode"
+              :model-value="props.directH264 ? 'h264-direct' : props.videoMode"
               @update:model-value="handleVideoModeChange"
-              :disabled="loadingCodecs || availableCodecs.length === 0 || isCodecLocked"
+              :disabled="loadingCodecs || availableCodecs.length === 0 || (isCodecLocked && !directH264Available)"
             >
               <SelectTrigger size="sm" class="w-full text-xs">
                 <div v-if="selectedCodecInfo" class="flex items-center gap-1.5 truncate">
-                  <span class="truncate">{{ selectedCodecInfo.name }}</span>
+                  <span class="truncate">{{ props.directH264 ? t('actionbar.directH264') : selectedCodecInfo.name }}</span>
                   <span
                     v-if="selectedCodecInfo.backend && selectedCodecInfo.id !== 'mjpeg'"
                     class="text-[10px] px-1 py-0.5 rounded shrink-0"
@@ -591,6 +601,9 @@ watch(
                       ({{ t('actionbar.browserUnsupported') }})
                     </span>
                   </div>
+                </SelectItem>
+                <SelectItem v-if="directH264Available" value="h264-direct" class="text-xs">
+                  {{ t('actionbar.directH264') }}
                 </SelectItem>
               </SelectContent>
             </Select>

@@ -7,6 +7,7 @@ pub(crate) mod state;
 mod static_files;
 #[cfg(unix)]
 mod uac_ws;
+mod video_ws;
 mod ws;
 
 pub use audio_ws::audio_ws_handler;
@@ -16,4 +17,5 @@ pub use routes::create_router;
 pub use static_files::StaticAssets;
 #[cfg(unix)]
 pub use uac_ws::uac_audio_ws_handler;
+pub use video_ws::video_ws_handler;
 pub use ws::ws_handler;

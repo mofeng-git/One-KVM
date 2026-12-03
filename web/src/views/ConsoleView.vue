@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { useConsoleEvents } from '@/composables/useConsoleEvents'
 import { useHidWebSocket } from '@/composables/useHidWebSocket'
+import { isWebCodecsAvailable, useH264Direct } from '@/composables/useH264Direct'
 import { useWebRTC } from '@/composables/useWebRTC'
 import { useVideoSession } from '@/composables/useVideoSession'
 import { useVideoScaling, type VideoRotation } from '@/composables/useVideoScaling'
@@ -29,7 +30,7 @@ import { videoDebugLog } from '@/lib/debugLog'
 import { formatVideoDeviceLabel } from '@/lib/video-device-label'
 import { isAudioDeviceLostStateReason, isAudioStreamDeviceLostPayload } from '@/lib/streamSignal'
 import type { StreamDeviceLostEventData, StreamStateChangedEventData } from '@/types/websocket'
-import type { VideoMode } from '@/components/VideoConfigPopover.vue'
+import type { ConsoleVideoMode, VideoMode } from '@/components/VideoConfigPopover.vue'
 
 import StatusCard, { type StatusDetail, type ConnectionStatus } from '@/components/StatusCard.vue'
 import ActionBar from '@/components/ActionBar.vue'
@@ -113,6 +114,10 @@ function setVideoRotation(rotation: VideoRotation) {
 
 const videoRef = ref<HTMLImageElement | null>(null)
 const webrtcVideoRef = ref<HTMLVideoElement | null>(null)
+const h264CanvasRef = ref<HTMLCanvasElement | null>(null)
+const preferDirectH264 = ref(localStorage.getItem('h264Transport') === 'websocket')
+const useDirectH264 = computed(() => videoMode.value === 'h264' && preferDirectH264.value && isWebCodecsAvailable())
+const h264Direct = useH264Direct(h264CanvasRef)
 const videoContainerRef = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
 const videoLoading = ref(true)
@@ -142,6 +147,13 @@ const {
 } = useVideoScaling({ rotation: videoRotation })
 
 const backendFps = ref(0)
+watch(h264Direct.size, (size) => {
+  if (!useDirectH264.value || !size) return
+  updateVideoSourceSize(size.width, size.height)
+})
+watch(h264Direct.fps, (fps) => {
+  if (useDirectH264.value) backendFps.value = fps
+})
 
 interface ClientStat {
   id: string
@@ -222,7 +234,7 @@ function syncMouseModeFromConfig() {
 const virtualKeyboardVisible = ref(false)
 const virtualKeyboardAttached = ref(true)
 const statsSheetOpen = ref(false)
-const showConnectionStats = computed(() => videoMode.value !== 'mjpeg')
+const showConnectionStats = computed(() => videoMode.value !== 'mjpeg' && !useDirectH264.value)
 const virtualKeyboardConsumerEnabled = computed(() => {
   const hid = configStore.hid
   if (!hid) return true
@@ -251,6 +263,7 @@ const videoStatus = computed<ConnectionStatus>(() => {
 
   if (videoError.value) return 'error'
   if (videoLoading.value) return 'connecting'
+  if (useDirectH264.value) return h264Direct.state.value === 'playing' ? 'connected' : 'connecting'
   if (videoMode.value !== 'mjpeg') {
     if (webrtc.isConnecting.value) return 'connecting'
     if (webrtc.isConnected.value) return 'connected'
@@ -325,7 +338,8 @@ const videoDetails = computed<StatusDetail[]>(() => {
   const paused = isMjpegPaused.value
 
   const inputFmt = stream.format || 'MJPEG'
-  const outputFmt = videoMode.value === 'mjpeg' ? 'MJPEG' : `${videoMode.value.toUpperCase()} (WebRTC)`
+  const outputFmt = useDirectH264.value ? t('actionbar.directH264')
+    : videoMode.value === 'mjpeg' ? 'MJPEG' : `${videoMode.value.toUpperCase()} (WebRTC)`
   const formatDisplay = inputFmt === outputFmt ? inputFmt : `${inputFmt} → ${outputFmt}`
 
   const targetFpsValue = formatFpsValue(stream.targetFps ?? 0)
@@ -349,7 +363,7 @@ const videoDetails = computed<StatusDetail[]>(() => {
 })
 
 const hidStatus = computed(() => getHidStatus(systemStore.hid, {
-  useWebRtc: videoMode.value !== 'mjpeg',
+  useWebRtc: videoMode.value !== 'mjpeg' && !useDirectH264.value,
   dataChannelReady: webrtc.dataChannelReady.value,
   rtcConnecting: webrtc.isConnecting.value,
   rtcConnected: webrtc.isConnected.value,
@@ -775,6 +789,13 @@ async function captureFrameOverlay() {
       canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
       canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    } else if (useDirectH264.value) {
+      const current = h264CanvasRef.value
+      if (!current || !h264Direct.size.value) return
+      const scale = Math.min(1, MAX_WIDTH / current.width)
+      canvas.width = Math.max(1, Math.round(current.width * scale))
+      canvas.height = Math.max(1, Math.round(current.height * scale))
+      ctx.drawImage(current, 0, 0, canvas.width, canvas.height)
     } else {
       const video = webrtcVideoRef.value
       if (!video || !video.videoWidth || !video.videoHeight) return
@@ -886,6 +907,12 @@ async function connectWebRTCSerial(reason: string): Promise<boolean> {
       videoDebugLog('Discarding WebRTC connect after mode changed to MJPEG', { reason })
       return false
     }
+    if (useDirectH264.value) {
+      if (await h264Direct.connect()) return true
+      if (videoMode.value !== 'h264') return false
+      preferDirectH264.value = false
+    }
+    h264Direct.disconnect()
     return webrtc.connect()
   })()
 
@@ -902,6 +929,24 @@ async function connectWebRTCSerial(reason: string): Promise<boolean> {
     webrtcConnectTask = null
   }
 }
+
+watch(h264Direct.state, async (state) => {
+  if (!useDirectH264.value) return
+  if (state === 'playing') {
+    videoLoading.value = false
+    videoError.value = false
+    videoErrorMessage.value = ''
+    systemStore.setStreamOnline(true)
+    clearFrameOverlay()
+  } else if (state === 'failed') {
+    await webrtcConnectTask
+    if (useDirectH264.value && h264Direct.state.value === 'failed'
+      && streamSignalState.value === 'ok' && !videoRestarting.value) {
+      preferDirectH264.value = false
+      void connectWebRTCOnly('h264')
+    }
+  }
+})
 
 function handleVideoLoad() {
   if (videoMode.value === 'mjpeg') {
@@ -1077,6 +1122,7 @@ async function stopWebRTCClientActivity() {
     clearTimeout(webrtcReconnectTimeout)
     webrtcReconnectTimeout = null
   }
+  h264Direct.disconnect()
   await webrtc.disconnect()
 }
 
@@ -1096,8 +1142,7 @@ function handleStreamRecovered(_data: { device: string }) {
   } else if (!webrtc.isConnecting.value) {
     void connectWebRTCSerial('stream recovered').then(async connected => {
       if (connected) {
-        await rebindWebRTCVideo()
-        videoLoading.value = false
+        await finishEncodedVideoConnection()
       }
     })
   }
@@ -1594,17 +1639,26 @@ async function connectWebRTCOnly(codec: VideoMode = 'h264') {
       sessionId: webrtc.sessionId.value,
     })
     if (success) {
-      await rebindWebRTCVideo()
-
-      videoLoading.value = false
       videoMode.value = codec
-      unifiedAudio.switchMode('webrtc')
+      await finishEncodedVideoConnection()
     } else {
       throw new Error('WebRTC connection failed')
     }
   } catch {
     markWebRTCFailure(t('console.webrtcFailed'))
   }
+}
+
+async function finishEncodedVideoConnection() {
+  if (useDirectH264.value) {
+    videoLoading.value = h264Direct.state.value !== 'playing'
+    await unifiedAudio.switchMode('ws')
+    if (unifiedAudio.volume.value > 0) void unifiedAudio.connect()
+    return
+  }
+  await rebindWebRTCVideo()
+  videoLoading.value = false
+  await unifiedAudio.switchMode('webrtc')
 }
 
 async function rebindWebRTCVideo() {
@@ -1663,6 +1717,7 @@ async function switchToWebRTC(codec: VideoMode = 'h264') {
   pendingWebRTCReadyGate = true
 
   try {
+    h264Direct.disconnect()
     if (webrtc.isConnected.value || webrtc.sessionId.value) {
       await webrtc.disconnect()
     }
@@ -1723,11 +1778,7 @@ async function switchToWebRTC(codec: VideoMode = 'h264') {
       })
     }
     if (success) {
-      await rebindWebRTCVideo()
-
-      videoLoading.value = false
-
-      unifiedAudio.switchMode('webrtc')
+      await finishEncodedVideoConnection()
     } else {
       throw new Error('WebRTC connection failed')
     }
@@ -1792,14 +1843,17 @@ function syncToServerMode(mode: VideoMode) {
   }
 }
 
-async function handleVideoModeChange(mode: VideoMode) {
+async function handleVideoModeChange(selection: ConsoleVideoMode) {
+  const direct = selection === 'h264-direct'
+  const mode = direct ? 'h264' : selection
   videoDebugLog('User requested video mode change', {
     requestedMode: mode,
     currentMode: videoMode.value,
     webrtcState: webrtc.state.value,
     sessionId: webrtc.sessionId.value,
   })
-  if (mode === videoMode.value) return
+  const sameCodec = mode === videoMode.value
+  if (sameCodec && direct === useDirectH264.value) return
   if (!videoSession.tryStartLocalSwitch()) {
     console.log('[VideoMode] Switch throttled or in progress, ignoring')
     return
@@ -1807,6 +1861,14 @@ async function handleVideoModeChange(mode: VideoMode) {
 
   try {
     await captureFrameOverlay()
+    preferDirectH264.value = direct
+    localStorage.setItem('h264Transport', direct ? 'websocket' : 'webrtc')
+
+    if (sameCodec && mode === 'h264') {
+      await stopWebRTCClientActivity()
+      await connectWebRTCOnly('h264')
+      return
+    }
 
     if (mode !== 'mjpeg') {
       mjpegTimestamp.value = 0
@@ -1889,6 +1951,7 @@ watch(webrtc.stats, (stats) => {
 }, { deep: true })
 
 watch(() => webrtc.state.value, (newState, oldState) => {
+  if (useDirectH264.value) return
   console.log('[WebRTC] State changed:', oldState, '->', newState)
   videoDebugLog('WebRTC state watcher observed change', {
     oldState,
@@ -2182,7 +2245,8 @@ function handleKeyUp(e: KeyboardEvent) {
   sendKeyboardEvent('up', canonicalKey, modifierMask)
 }
 
-function getActiveVideoElement(): HTMLImageElement | HTMLVideoElement | null {
+function getActiveVideoElement(): HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null {
+  if (useDirectH264.value) return h264CanvasRef.value
   return videoMode.value !== 'mjpeg' ? webrtcVideoRef.value : videoRef.value
 }
 
@@ -3253,6 +3317,7 @@ onUnmounted(() => {
         :layout="consoleLayout"
         :mouse-mode="mouseMode"
         :video-mode="videoMode"
+        :direct-h264="useDirectH264"
         :video-rotation="videoRotation"
         :ttyd-running="ttydStatus?.running"
         :show-power="showPower"
@@ -3331,8 +3396,13 @@ onUnmounted(() => {
                   @load="handleVideoLoad"
                   @error="handleVideoError"
                 />
+                <canvas
+                  v-show="useDirectH264 && streamSignalState === 'ok'"
+                  ref="h264CanvasRef"
+                  class="size-full object-contain pointer-events-none select-none"
+                ></canvas>
                 <video
-                  v-show="videoMode !== 'mjpeg'"
+                  v-show="videoMode !== 'mjpeg' && !useDirectH264"
                   ref="webrtcVideoRef"
                   class="size-full object-contain pointer-events-none"
                   autoplay

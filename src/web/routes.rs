@@ -20,6 +20,7 @@ use super::audio_ws::audio_ws_handler;
 use super::handlers;
 #[cfg(unix)]
 use super::uac_ws::uac_audio_ws_handler;
+use super::video_ws::video_ws_handler;
 use super::ws::ws_handler;
 use crate::auth::auth_middleware;
 use crate::hid::websocket::ws_hid_handler;
@@ -109,6 +110,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/hid/reset", post(handlers::hid_reset))
         // WebSocket HID endpoint (for MJPEG mode)
         .route("/ws/hid", any(ws_hid_handler))
+        // H.264 直连(WebCodecs)—— 不经过 WebRTC/ICE
+        .route("/ws/video", any(video_ws_handler))
         // Audio endpoints
         .route("/audio/status", get(handlers::audio_status))
         .route("/audio/start", post(handlers::start_audio_streaming))

@@ -47,7 +47,7 @@ import {
 } from 'lucide-vue-next'
 import PasteModal from '@/components/PasteModal.vue'
 import AtxPopover from '@/components/AtxPopover.vue'
-import VideoConfigPopover, { type VideoMode } from '@/components/VideoConfigPopover.vue'
+import VideoConfigPopover, { type VideoMode, type ConsoleVideoMode } from '@/components/VideoConfigPopover.vue'
 import HidConfigPopover from '@/components/HidConfigPopover.vue'
 import AudioConfigPopover from '@/components/AudioConfigPopover.vue'
 import MsdDialog from '@/components/MsdDialog.vue'
@@ -74,6 +74,7 @@ const props = defineProps<{
   layout?: ConsoleLayout
   mouseMode?: 'absolute' | 'relative'
   videoMode?: VideoMode
+  directH264?: boolean
   videoRotation?: VideoRotation
   ttydRunning?: boolean
   showPower?: boolean
@@ -105,7 +106,7 @@ async function setFloatingCollapsed(collapsed: boolean) {
 }
 const showAtx = computed(() => props.showPower !== false)
 const atxEnabled = computed(() => props.atxEnabled === true)
-const showStats = computed(() => (props.videoMode ?? 'mjpeg') !== 'mjpeg')
+const showStats = computed(() => (props.videoMode ?? 'mjpeg') !== 'mjpeg' && !props.directH264)
 const showPasteText = computed(() => props.showPasteText !== false)
 const showMic = computed(() => props.showMic === true)
 
@@ -116,7 +117,7 @@ const emit = defineEmits<{
   (e: 'toggleStats'): void
   (e: 'toggleVirtualKeyboard'): void
   (e: 'toggleMouseMode'): void
-  (e: 'update:videoMode', mode: VideoMode): void
+  (e: 'update:videoMode', mode: ConsoleVideoMode): void
   (e: 'update:videoRotation', rotation: VideoRotation): void
   (e: 'powerShort'): void
   (e: 'powerLong'): void
@@ -415,6 +416,7 @@ const hasRightOverflow = computed(() => {
           <VideoConfigPopover
             v-model:open="videoPopoverOpen"
             :video-mode="props.videoMode || 'mjpeg'"
+            :direct-h264="props.directH264"
             :video-rotation="props.videoRotation ?? 0"
             :side="isSidebarLayout ? 'right' : 'bottom'"
             @update:video-mode="emit('update:videoMode', $event)"
