@@ -28,6 +28,8 @@ pub enum EncoderType {
     Rkmpp,
     #[serde(alias = "amlogic")]
     V4l2m2m,
+    /// Allwinner VE via the vendor libvencoder (A733 / ve2)
+    Allwinner,
 }
 
 impl EncoderType {
@@ -41,6 +43,7 @@ impl EncoderType {
             EncoderType::Amf => "AMD AMF",
             EncoderType::Rkmpp => "Rockchip MPP",
             EncoderType::V4l2m2m => "V4L2 M2M",
+            EncoderType::Allwinner => "Allwinner VE",
         }
     }
 }

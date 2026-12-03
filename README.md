@@ -39,7 +39,7 @@
 | 功能 | 能力说明 |
 |------|----------|
 | 视频采集与传输 | 支持 USB HDMI 采集卡、MIPI CSI 和 RK3588 HDMI IN，提供 MJPEG / WebRTC（H.264 / H.265 / VP8 / VP9）视频流 |
-| 视频编码 | 支持 VAAPI / QSV / NVENC / AMF / RKMPP / V4L2 M2M 硬件编码，以及软件编码兜底 |
+| 视频编码 | 支持 VAAPI / QSV / NVENC / AMF / RKMPP / V4L2 M2M 硬件编码、可选 Allwinner VE，以及软件编码兜底 |
 | 键鼠控制 | 支持 USB OTG HID、CH340 + CH9329 串口 HID 和蓝牙 HID；USB / 串口支持绝对与相对鼠标模式，蓝牙支持相对鼠标模式 |
 | 虚拟媒体 | 通过 USB Mass Storage 挂载 ISO / IMG 镜像，支持虚拟光驱、虚拟 U 盘和 Ventoy 多镜像启动 |
 | ATX 电源控制 | 支持 GPIO、USB HID / 串口继电器，实现开关机、强制关机和重启；GPIO 可检测电源与硬盘活动指示灯 |
@@ -51,6 +51,8 @@
 | RTSP 视频流 | 提供 H.264 / H.265 RTSP 视频流，支持用户名与密码认证 |
 
 具体功能可用性取决于运行平台、硬件与驱动。
+
+在配备 `/dev/cedar_dev_ve2` 的 A733 上，可在 Linux ARM64（glibc）构建时添加 `--features allwinner`，启用 Allwinner VE 的 H.264 和 H.265 编码。运行环境需能找到 `libs/hwcodec/cpp/allwinner/lib` 中对应的厂商库。使用板卡 SDK 提供的兼容库时，可在构建时用 `ONE_KVM_ALLWINNER_LIB_DIR` 指定其目录。
 
 ## 安装使用
 

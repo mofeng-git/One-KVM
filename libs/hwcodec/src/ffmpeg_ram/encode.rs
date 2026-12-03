@@ -32,6 +32,7 @@ const PRIORITY_AMF: i32 = 2;
 const PRIORITY_RKMPP: i32 = 3;
 const PRIORITY_VAAPI: i32 = 4;
 const PRIORITY_V4L2M2M: i32 = 5;
+const PRIORITY_ALLWINNER: i32 = 2;
 
 #[derive(Clone, Copy)]
 struct CandidateCodecSpec {
@@ -96,6 +97,16 @@ fn linux_support_v4l2m2m() -> bool {
 #[cfg(not(target_os = "linux"))]
 fn linux_support_v4l2m2m() -> bool {
     false
+}
+
+/// Allwinner VE encoder (libvencoder, vendor 6.6 kernel exposes ve2 here).
+fn linux_support_allwinner() -> bool {
+    cfg!(all(
+        feature = "allwinner",
+        target_os = "linux",
+        target_arch = "aarch64",
+        target_env = "gnu"
+    )) && std::path::Path::new("/dev/cedar_dev_ve2").exists()
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -229,6 +240,25 @@ fn enumerate_candidate_codecs(ctx: &EncodeContext) -> Vec<CodecInfo> {
             },
         );
     }
+    if linux_support_allwinner() {
+        debug!("Allwinner VE detected, adding libvencoder encoders");
+        push_candidate(
+            &mut codecs,
+            CandidateCodecSpec {
+                name: "aw_h264",
+                format: H264,
+                priority: PRIORITY_ALLWINNER,
+            },
+        );
+        push_candidate(
+            &mut codecs,
+            CandidateCodecSpec {
+                name: "aw_h265",
+                format: H265,
+                priority: PRIORITY_ALLWINNER,
+            },
+        );
+    }
     if linux_support_v4l2m2m() {
         debug!("V4L2 M2M hardware detected, adding V4L2 encoders");
         push_candidate(
@@ -251,6 +281,8 @@ fn enumerate_candidate_codecs(ctx: &EncodeContext) -> Vec<CodecInfo> {
 
     codecs.retain(|codec| {
         !(ctx.pixfmt == AVPixelFormat::AV_PIX_FMT_YUV420P as i32 && codec.name.contains("qsv"))
+            && (!codec.name.starts_with("aw_")
+                || ctx.pixfmt == AVPixelFormat::AV_PIX_FMT_NV12 as i32)
     });
     codecs
 }

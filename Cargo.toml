@@ -30,6 +30,7 @@ redfish = []
 mcp = ["dep:rmcp"]
 terminal = ["dep:tokio-tungstenite"]
 rkmpp = ["hwcodec/rkmpp"]
+allwinner = ["hwcodec/allwinner"]
 
 [dependencies]
 one-kvm-plugin-sdk = { path = "libs/plugin-sdk" }
