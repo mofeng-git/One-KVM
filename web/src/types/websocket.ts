@@ -37,6 +37,8 @@ export type StreamSignalReason =
   | 'audio_reconnecting'
   | 'uvc_usb_error'
   | 'uvc_capture_stall'
+  | 'mjpeg_hardware_unavailable'
+  | 'mjpeg_hardware_failed'
 
 export interface StreamStateChangedEventData {
   kind?: StreamKind

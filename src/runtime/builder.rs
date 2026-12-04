@@ -342,6 +342,7 @@ fn build_webrtc(
     webrtc_config.apply_ice_settings(&config.stream);
     let webrtc = WebRtcStreamer::with_capture_keep_alive(
         WebRtcStreamerConfig {
+            decoder: config.stream.decoder,
             resolution,
             input_format,
             fps: config.video.fps,

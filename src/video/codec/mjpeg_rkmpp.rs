@@ -1,98 +1,63 @@
-//! MJPEG decoder using RKMPP via hwcodec (FFmpeg RAM).
+//! Native MPP JPEG decoding with a tightly packed NV12 output.
 
-use hwcodec::ffmpeg::AVPixelFormat;
-use hwcodec::ffmpeg_ram::decode::{DecodeContext, Decoder};
-use tracing::{info, warn};
+use std::ffi::{CStr, c_char, c_void};
+use std::ptr::NonNull;
 
 use crate::error::{AppError, Result};
-use crate::video::codec::convert::Nv12Converter;
 use crate::video::format::Resolution;
 
-pub struct MjpegRkmppDecoder {
-    decoder: Decoder,
-    resolution: Resolution,
-    nv16_to_nv12: Option<Nv12Converter>,
-    last_pixfmt: Option<AVPixelFormat>,
+unsafe extern "C" {
+    fn rkmpp_jpeg_decoder_new(width: u32, height: u32) -> *mut c_void;
+    fn rkmpp_jpeg_decoder_decode(
+        decoder: *mut c_void,
+        jpeg: *const u8,
+        len: usize,
+        nv12: *mut u8,
+    ) -> *const c_char;
+    fn rkmpp_jpeg_decoder_free(decoder: *mut c_void);
 }
 
+pub(super) struct MjpegRkmppDecoder {
+    decoder: NonNull<c_void>,
+    output_len: usize,
+}
+
+// The MPP context has one owner and decode requires exclusive access.
+unsafe impl Send for MjpegRkmppDecoder {}
+
 impl MjpegRkmppDecoder {
-    pub fn new(resolution: Resolution) -> Result<Self> {
-        let ctx = DecodeContext {
-            name: "mjpeg_rkmpp".to_string(),
-            width: resolution.width as i32,
-            height: resolution.height as i32,
-            sw_pixfmt: AVPixelFormat::AV_PIX_FMT_NV12,
-            thread_count: 1,
-        };
-        let decoder = Decoder::new(ctx).map_err(|_| {
-            AppError::VideoError("Failed to create mjpeg_rkmpp decoder".to_string())
+    pub(super) fn new(resolution: Resolution) -> Result<Self> {
+        let decoder = unsafe { rkmpp_jpeg_decoder_new(resolution.width, resolution.height) };
+        let decoder = NonNull::new(decoder).ok_or_else(|| {
+            AppError::VideoError("Could not initialize the MPP JPEG decoder".into())
         })?;
         Ok(Self {
             decoder,
-            resolution,
-            nv16_to_nv12: None,
-            last_pixfmt: None,
+            output_len: resolution.width as usize * resolution.height as usize * 3 / 2,
         })
     }
 
-    pub fn decode_to_nv12(&mut self, mjpeg: &[u8]) -> Result<Vec<u8>> {
-        let frames = self
-            .decoder
-            .decode(mjpeg)
-            .map_err(|e| AppError::VideoError(format!("mjpeg_rkmpp decode failed: {}", e)))?;
-        if frames.is_empty() {
-            return Err(AppError::VideoError(
-                "mjpeg_rkmpp decode returned no frames".to_string(),
-            ));
-        }
-        if frames.len() > 1 {
-            warn!(
-                "mjpeg_rkmpp decode returned {} frames, using last",
-                frames.len()
-            );
-        }
-        let frame = frames
-            .pop()
-            .ok_or_else(|| AppError::VideoError("mjpeg_rkmpp decode returned empty".to_string()))?;
-
-        if frame.width as u32 != self.resolution.width
-            || frame.height as u32 != self.resolution.height
-        {
-            warn!(
-                "mjpeg_rkmpp output size {}x{} differs from expected {}x{}",
-                frame.width, frame.height, self.resolution.width, self.resolution.height
-            );
-        }
-
-        if let Some(last) = self.last_pixfmt {
-            if frame.pixfmt != last {
-                warn!(
-                    "mjpeg_rkmpp output pixfmt changed from {:?} to {:?}",
-                    last, frame.pixfmt
-                );
-            }
+    pub(super) fn decode_into(&mut self, jpeg: &[u8], nv12: &mut Vec<u8>) -> Result<()> {
+        nv12.resize(self.output_len, 0);
+        let error = unsafe {
+            rkmpp_jpeg_decoder_decode(
+                self.decoder.as_ptr(),
+                jpeg.as_ptr(),
+                jpeg.len(),
+                nv12.as_mut_ptr(),
+            )
+        };
+        if error.is_null() {
+            Ok(())
         } else {
-            if frame.pixfmt == AVPixelFormat::AV_PIX_FMT_NV16 {
-                info!("mjpeg_rkmpp output pixfmt NV16 on first frame; converting to NV12");
-            }
-            self.last_pixfmt = Some(frame.pixfmt);
+            let detail = unsafe { CStr::from_ptr(error) };
+            Err(AppError::VideoError(detail.to_string_lossy().into_owned()))
         }
+    }
+}
 
-        let pixfmt = self.last_pixfmt.unwrap_or(frame.pixfmt);
-        match pixfmt {
-            AVPixelFormat::AV_PIX_FMT_NV12 => Ok(frame.data),
-            AVPixelFormat::AV_PIX_FMT_NV16 => {
-                if self.nv16_to_nv12.is_none() {
-                    self.nv16_to_nv12 = Some(Nv12Converter::nv16_to_nv12(self.resolution));
-                }
-                let conv = self.nv16_to_nv12.as_mut().unwrap();
-                let nv12 = conv.convert(&frame.data)?;
-                Ok(nv12.to_vec())
-            }
-            other => Err(AppError::VideoError(format!(
-                "mjpeg_rkmpp output pixfmt {:?} (expected NV12/NV16)",
-                other
-            ))),
-        }
+impl Drop for MjpegRkmppDecoder {
+    fn drop(&mut self) {
+        unsafe { rkmpp_jpeg_decoder_free(self.decoder.as_ptr()) }
     }
 }

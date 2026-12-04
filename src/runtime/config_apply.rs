@@ -97,14 +97,15 @@ pub(crate) async fn apply_stream_config(
         state.webrtc.update_ice_config(new_config).await;
     }
 
-    if options.force || old_config.encoder != new_config.encoder {
+    if options.force
+        || old_config.encoder != new_config.encoder
+        || old_config.decoder != new_config.decoder
+    {
         let encoder_backend = encoder_type_to_backend(new_config.encoder.clone());
-        tracing::info!(
-            "Updating encoder backend to: {:?} (from config: {:?})",
-            encoder_backend,
-            new_config.encoder
-        );
-        state.webrtc.update_encoder_backend(encoder_backend).await;
+        state
+            .webrtc
+            .update_video_codecs(encoder_backend, new_config.decoder)
+            .await?;
     }
 
     if options.force || old_config.bitrate_preset != new_config.bitrate_preset {
