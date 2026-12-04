@@ -165,7 +165,9 @@ const clientsStats = ref<Record<string, ClientStat>>({})
 const myClientId = generateUUID()
 
 const mouseMode = ref<'absolute' | 'relative'>('absolute')
-const pressedKeys = ref<CanonicalKey[]>([])
+const physicalPressedKeys = ref<CanonicalKey[]>([])
+const virtualPressedKeys = ref<CanonicalKey[]>([])
+const pressedKeys = computed(() => [...new Set([...physicalPressedKeys.value, ...virtualPressedKeys.value])])
 const keyboardLed = computed(() => ({
   capsLock: systemStore.hid?.ledState.capsLock ?? false,
   numLock: systemStore.hid?.ledState.numLock ?? false,
@@ -2216,8 +2218,8 @@ function handleKeyDown(e: KeyboardEvent) {
     return
   }
 
-  if (!pressedKeys.value.includes(canonicalKey)) {
-    pressedKeys.value = [...pressedKeys.value, canonicalKey]
+  if (!physicalPressedKeys.value.includes(canonicalKey)) {
+    physicalPressedKeys.value = [...physicalPressedKeys.value, canonicalKey]
   }
 
   const modifierMask = updateModifierMaskForKey(activeModifierMask.value, canonicalKey, true)
@@ -2230,7 +2232,7 @@ function handleKeyUp(e: KeyboardEvent) {
   const canonicalKey = keyboardEventToCanonicalKey(e.code, e.key)
   // A local Tab/Enter can move focus before keyup. Only release keys whose
   // keydown was actually forwarded; do release them after focus moves away.
-  if (canonicalKey === undefined || !pressedKeys.value.includes(canonicalKey)) return
+  if (canonicalKey === undefined || !physicalPressedKeys.value.includes(canonicalKey)) return
   const localShortcut = document.querySelector('[data-keyboard-shortcuts]')
     || (e.target instanceof Element && e.target.closest('[data-shortcut-surface]'))
   if (!localShortcut && shouldBlockKey(e)) {
@@ -2238,11 +2240,14 @@ function handleKeyUp(e: KeyboardEvent) {
     e.stopPropagation()
   }
 
-  pressedKeys.value = pressedKeys.value.filter(k => k !== canonicalKey)
+  releasePhysicalKey(canonicalKey)
+}
 
-  const modifierMask = updateModifierMaskForKey(activeModifierMask.value, canonicalKey, false)
+function releasePhysicalKey(key: CanonicalKey) {
+  physicalPressedKeys.value = physicalPressedKeys.value.filter(k => k !== key)
+  const modifierMask = updateModifierMaskForKey(activeModifierMask.value, key, false)
   activeModifierMask.value = modifierMask
-  sendKeyboardEvent('up', canonicalKey, modifierMask)
+  sendKeyboardEvent('up', key, modifierMask)
 }
 
 function getActiveVideoElement(): HTMLImageElement | HTMLVideoElement | HTMLCanvasElement | null {
@@ -2906,13 +2911,20 @@ function handleFullscreenChange() {
 function handleBlur() {
   cancelShortcut()
   resetTouchInput()
-  pressedKeys.value = []
-  activeModifierMask.value = 0
+  // A system shortcut can move focus before the browser delivers keyup.
+  for (const key of physicalPressedKeys.value.slice().reverse()) {
+    releasePhysicalKey(key)
+  }
+  virtualPressedKeys.value = []
   if (pressedMouseButton.value !== null) {
     const button = pressedMouseButton.value
     pressedMouseButton.value = null
     sendMouseEvent({ type: 'up', button })
   }
+}
+
+function handleVisibilityChange() {
+  if (document.hidden) handleBlur()
 }
 
 function handleCursorVisibilityChange(e: Event) {
@@ -2969,6 +2981,7 @@ function registerInteractionListeners() {
   window.addEventListener('hidMouseSendIntervalChanged', handleMouseSendIntervalChange as EventListener)
   window.addEventListener('storage', handleMouseSendIntervalStorage)
 
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   document.addEventListener('pointerlockchange', handlePointerLockChange)
   document.addEventListener('pointerlockerror', handlePointerLockError)
   document.addEventListener('fullscreenchange', handleFullscreenChange)
@@ -2987,6 +3000,7 @@ function unregisterInteractionListeners() {
   window.removeEventListener('hidMouseSendIntervalChanged', handleMouseSendIntervalChange as EventListener)
   window.removeEventListener('storage', handleMouseSendIntervalStorage)
 
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   document.removeEventListener('pointerlockchange', handlePointerLockChange)
   document.removeEventListener('pointerlockerror', handlePointerLockError)
   document.removeEventListener('fullscreenchange', handleFullscreenChange)
@@ -3037,13 +3051,13 @@ function handleToggleVirtualKeyboard() {
 }
 
 function handleVirtualKeyDown(key: CanonicalKey) {
-  if (!pressedKeys.value.includes(key)) {
-    pressedKeys.value = [...pressedKeys.value, key]
+  if (!virtualPressedKeys.value.includes(key)) {
+    virtualPressedKeys.value = [...virtualPressedKeys.value, key]
   }
 }
 
 function handleVirtualKeyUp(key: CanonicalKey) {
-  pressedKeys.value = pressedKeys.value.filter(k => k !== key)
+  virtualPressedKeys.value = virtualPressedKeys.value.filter(k => k !== key)
 }
 
 function handleToggleMouseMode() {

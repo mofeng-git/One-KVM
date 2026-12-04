@@ -404,13 +404,11 @@ export const webrtcApi = {
 }
 
 const hidWs = useHidWebSocket()
-let hidWsInitialized = false
+let hidWsInitialization: Promise<boolean> | null = null
 
-async function ensureHidConnection() {
-  if (!hidWsInitialized) {
-    hidWsInitialized = true
-    await hidWs.connect()
-  }
+function ensureHidConnection() {
+  hidWsInitialization ??= hidWs.connect()
+  return hidWsInitialization
 }
 
 function mapButton(button?: 'left' | 'right' | 'middle'): number | undefined {
