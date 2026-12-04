@@ -147,6 +147,7 @@ pub struct StreamConfigResponse {
     pub mode: StreamMode,
     pub keep_capture_alive: bool,
     pub encoder: EncoderType,
+    pub decoder: VideoDecoderMode,
     pub bitrate_preset: BitratePreset,
     /// Whether public ICE servers are available (compile-time decision)
     pub has_public_ice_servers: bool,
@@ -166,6 +167,7 @@ impl From<&StreamConfig> for StreamConfigResponse {
             mode: config.mode.clone(),
             keep_capture_alive: config.keep_capture_alive,
             encoder: config.encoder.clone(),
+            decoder: config.decoder,
             bitrate_preset: config.bitrate_preset,
             has_public_ice_servers: public_ice::is_configured(),
             using_public_ice_servers: config.is_using_public_ice_servers(),
@@ -184,6 +186,7 @@ pub struct StreamConfigUpdate {
     pub mode: Option<StreamMode>,
     pub keep_capture_alive: Option<bool>,
     pub encoder: Option<EncoderType>,
+    pub decoder: Option<VideoDecoderMode>,
     pub bitrate_preset: Option<BitratePreset>,
     /// Local WebRTC ICE UDP port or inclusive range. Leave empty for automatic allocation.
     pub webrtc_udp_port_range: Option<String>,
@@ -234,6 +237,9 @@ impl StreamConfigUpdate {
         }
         if let Some(encoder) = self.encoder.clone() {
             config.encoder = encoder;
+        }
+        if let Some(decoder) = self.decoder {
+            config.decoder = decoder;
         }
         if let Some(preset) = self.bitrate_preset {
             config.bitrate_preset = preset;

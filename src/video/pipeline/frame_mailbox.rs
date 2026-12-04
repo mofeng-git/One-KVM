@@ -61,7 +61,7 @@ impl<Frame> FrameMailbox<Frame> {
         })
     }
 
-    #[cfg(any(test, all(target_os = "linux", feature = "rkmpp")))]
+    #[cfg(test)]
     pub(super) fn wait_for_event<Ready>(
         &self,
         mut ready: impl FnMut() -> Option<Ready>,

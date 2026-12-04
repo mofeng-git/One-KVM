@@ -8,24 +8,16 @@ use crate::video::codec::vp8::{VP8Config, VP8Encoder};
 use crate::video::codec::vp9::{VP9Config, VP9Encoder};
 use crate::video::format::{PixelFormat, Resolution};
 use bytes::Bytes;
-#[cfg(feature = "rkmpp")]
-use hwcodec::ffmpeg_hw::{
-    HwMjpegH26xConfig, HwMjpegH26xPipeline, last_error_message as ffmpeg_hw_last_error,
-};
 use tracing::info;
 
 use super::shared::SharedVideoPipelineConfig;
 
 pub(super) struct EncoderThreadState {
     pub(super) encoder: Option<Box<dyn VideoEncoderTrait + Send>>,
-    pub(super) mjpeg_decoder: Option<MjpegDecoderKind>,
+    pub(super) mjpeg_decoder: Option<MjpegToNv12Decoder>,
     pub(super) nv12_converter: Option<Nv12Converter>,
     pub(super) yuv420p_converter: Option<PixelConverter>,
     pub(super) encoder_needs_yuv420p: bool,
-    #[cfg(feature = "rkmpp")]
-    pub(super) ffmpeg_hw_pipeline: Option<HwMjpegH26xPipeline>,
-    #[cfg(feature = "rkmpp")]
-    pub(super) ffmpeg_hw_enabled: bool,
     pub(super) fps: u32,
     pub(super) codec: VideoEncoderType,
     pub(super) input_format: PixelFormat,
@@ -202,30 +194,7 @@ impl VideoEncoderTrait for VP9EncoderWrapper {
     fn request_keyframe(&mut self) {}
 }
 
-pub(super) enum MjpegDecoderKind {
-    Libyuv { decoder: MjpegToNv12Decoder },
-}
-
-impl MjpegDecoderKind {
-    pub(super) fn decode(&mut self, data: &[u8]) -> Result<&[u8]> {
-        match self {
-            MjpegDecoderKind::Libyuv { decoder } => decoder.decode(data),
-        }
-    }
-}
-
-fn libyuv_mjpeg_decoder(resolution: Resolution) -> MjpegDecoderKind {
-    MjpegDecoderKind::Libyuv {
-        decoder: MjpegToNv12Decoder::new(resolution),
-    }
-}
-
-fn create_mjpeg_decoder(resolution: Resolution) -> Result<(MjpegDecoderKind, PixelFormat)> {
-    info!("MJPEG input detected, using libyuv decoder (MJPEG -> NV12)");
-    Ok((libyuv_mjpeg_decoder(resolution), PixelFormat::Nv12))
-}
-
-/// V4L2 M2M hardware encoding and libjpeg-turbo use independent CPU/hardware
+/// Hardware encoding and libjpeg-turbo use independent CPU/hardware
 /// resources. Decode MJPEG outside the encoder worker so encoding the previous
 /// NV12 frame can overlap with decoding subsequent frames.
 pub(super) fn should_parallel_decode_mjpeg(config: &SharedVideoPipelineConfig) -> bool {
@@ -242,7 +211,9 @@ pub(super) fn should_parallel_decode_mjpeg(config: &SharedVideoPipelineConfig) -
         Some(backend) => registry.encoder_with_backend(config.output_codec, backend),
         None => registry.best_available_encoder(config.output_codec),
     };
-    selected.is_some_and(|encoder| encoder.backend == EncoderBackend::V4l2m2m)
+    selected.is_some_and(|encoder| {
+        matches!(encoder.backend, EncoderBackend::V4l2m2m | EncoderBackend::Rkmpp)
+    })
 }
 
 pub(super) fn build_encoder_state(
@@ -347,61 +318,9 @@ pub(super) fn build_encoder_state(
         }
     };
 
-    #[cfg(feature = "rkmpp")]
-    let is_rkmpp_encoder = selected_codec_name.contains("rkmpp");
-    #[cfg(feature = "rkmpp")]
-    if needs_mjpeg_decode
-        && is_rkmpp_encoder
-        && matches!(
-            config.output_codec,
-            VideoEncoderType::H264 | VideoEncoderType::H265
-        )
-    {
-        info!(
-            "Initializing FFmpeg HW MJPEG->{} pipeline (no fallback)",
-            config.output_codec
-        );
-        let pipeline = HwMjpegH26xPipeline::new(HwMjpegH26xConfig {
-            decoder: "mjpeg_rkmpp".to_string(),
-            encoder: selected_codec_name.clone(),
-            width: config.resolution.width as i32,
-            height: config.resolution.height as i32,
-            fps: config.fps as i32,
-            bitrate_kbps: config.bitrate_kbps() as i32,
-            gop: config.gop_size() as i32,
-            thread_count: 1,
-        })
-        .map_err(|e| {
-            let detail = if e.is_empty() {
-                ffmpeg_hw_last_error()
-            } else {
-                e
-            };
-            AppError::VideoError(format!(
-                "FFmpeg HW MJPEG->{} init failed: {}",
-                config.output_codec, detail
-            ))
-        })?;
-        info!("Using FFmpeg HW MJPEG->{} pipeline", config.output_codec);
-        return Ok(EncoderThreadState {
-            encoder: None,
-            mjpeg_decoder: None,
-            nv12_converter: None,
-            yuv420p_converter: None,
-            encoder_needs_yuv420p: false,
-            #[cfg(feature = "rkmpp")]
-            ffmpeg_hw_pipeline: Some(pipeline),
-            #[cfg(feature = "rkmpp")]
-            ffmpeg_hw_enabled: true,
-            fps: config.fps,
-            codec: config.output_codec,
-            input_format: config.input_format,
-        });
-    }
-
     let (mjpeg_decoder, pipeline_input_format) = if needs_mjpeg_decode {
-        let (decoder, format) = create_mjpeg_decoder(config.resolution)?;
-        (Some(decoder), format)
+        info!("Using libyuv MJPEG decoder");
+        (Some(MjpegToNv12Decoder::new(config.resolution)), PixelFormat::Nv12)
     } else {
         (None, config.input_format)
     };
@@ -573,10 +492,6 @@ pub(super) fn build_encoder_state(
         nv12_converter,
         yuv420p_converter,
         encoder_needs_yuv420p: needs_yuv420p,
-        #[cfg(feature = "rkmpp")]
-        ffmpeg_hw_pipeline: None,
-        #[cfg(feature = "rkmpp")]
-        ffmpeg_hw_enabled: false,
         fps: config.fps,
         codec: config.output_codec,
         input_format: config.input_format,

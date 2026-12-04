@@ -17,8 +17,12 @@ pub mod video_codec;
 pub mod vp8;
 pub mod vp9;
 
-#[cfg(feature = "rkmpp")]
-pub mod mjpeg_rkmpp;
+pub(crate) mod mjpeg_hardware;
+
+#[cfg(all(target_os = "linux", feature = "rkmpp"))]
+mod mjpeg_rkmpp;
+#[cfg(target_os = "linux")]
+mod mjpeg_v4l2;
 
 pub use convert::{MjpegToNv12Decoder, PixelConverter, Yuv420pBuffer};
 pub use h264::{H264Config, H264Encoder, H264EncoderType, H264InputFormat};

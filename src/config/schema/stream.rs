@@ -49,12 +49,22 @@ impl EncoderType {
 }
 
 #[typeshare]
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoDecoderMode {
+    #[default]
+    Software,
+    Hardware,
+}
+
+#[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StreamConfig {
     pub mode: StreamMode,
     pub keep_capture_alive: bool,
     pub encoder: EncoderType,
+    pub decoder: VideoDecoderMode,
     pub bitrate_preset: BitratePreset,
     pub webrtc_udp_port_range: Option<String>,
     pub stun_server: Option<String>,
@@ -75,6 +85,7 @@ impl Default for StreamConfig {
             mode: StreamMode::Mjpeg,
             keep_capture_alive: false,
             encoder: EncoderType::Auto,
+            decoder: VideoDecoderMode::default(),
             bitrate_preset: BitratePreset::Balanced,
             webrtc_udp_port_range: None,
             stun_server: None,
@@ -112,5 +123,20 @@ pub struct RedfishConfig {
 impl Default for RedfishConfig {
     fn default() -> Self {
         Self { enabled: false }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mjpeg_decoder_defaults_to_software_and_requires_an_explicit_hardware_choice() {
+        let old_config: StreamConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(old_config.decoder, VideoDecoderMode::Software);
+
+        let config: StreamConfig = serde_json::from_str(r#"{"decoder":"hardware"}"#).unwrap();
+        assert_eq!(config.decoder, VideoDecoderMode::Hardware);
+        assert!(serde_json::from_str::<VideoDecoderMode>(r#""auto""#).is_err());
     }
 }

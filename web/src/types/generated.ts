@@ -168,6 +168,11 @@ export enum EncoderType {
 	Allwinner = "allwinner",
 }
 
+export enum VideoDecoderMode {
+	Software = "software",
+	Hardware = "hardware",
+}
+
 export type BitratePreset = 
 	| { type: "Speed", value?: undefined }
 	| { type: "Balanced", value?: undefined }
@@ -178,6 +183,7 @@ export interface StreamConfig {
 	mode: StreamMode;
 	keep_capture_alive: boolean;
 	encoder: EncoderType;
+	decoder: VideoDecoderMode;
 	bitrate_preset: BitratePreset;
 	webrtc_udp_port_range?: string;
 	stun_server?: string;
@@ -475,6 +481,7 @@ export interface StreamConfigResponse {
 	mode: StreamMode;
 	keep_capture_alive: boolean;
 	encoder: EncoderType;
+	decoder: VideoDecoderMode;
 	bitrate_preset: BitratePreset;
 	/** Whether public ICE servers are available (compile-time decision) */
 	has_public_ice_servers: boolean;
@@ -491,6 +498,7 @@ export interface StreamConfigUpdate {
 	mode?: StreamMode;
 	keep_capture_alive?: boolean;
 	encoder?: EncoderType;
+	decoder?: VideoDecoderMode;
 	bitrate_preset?: BitratePreset;
 	/** Local WebRTC ICE UDP port or inclusive range. Leave empty for automatic allocation. */
 	webrtc_udp_port_range?: string;

@@ -1319,7 +1319,17 @@ function handleStreamStateChanged(data: StreamStateChangedEventData) {
 
   if (state === 'error') {
     videoError.value = true
-    videoErrorMessage.value = t('console.streamError')
+    if (reason === 'mjpeg_hardware_unavailable' || reason === 'mjpeg_hardware_failed') {
+      cancelWebRTCRecovery()
+      videoRestarting.value = false
+      videoLoading.value = false
+      systemStore.setStreamOnline(false)
+      videoErrorMessage.value = reason === 'mjpeg_hardware_unavailable'
+        ? t('console.mjpegHardwareUnavailable')
+        : t('console.mjpegHardwareFailed')
+    } else {
+      videoErrorMessage.value = t('console.streamError')
+    }
   } else if (state === 'no_signal' && videoMode.value !== 'mjpeg') {
     cancelWebRTCRecovery()
     videoRestarting.value = false
