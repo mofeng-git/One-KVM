@@ -4,7 +4,7 @@
 //
 // Uses the libvencoder API and the parameter setup of the vendor's A733 demo.
 //
-// Only built for aarch64 (guarded by ONE_KVM_ALLWINNER_VENC in build.rs).
+// Only built for little-endian ARM64 Linux with glibc.
 
 #include <cstdint>
 #include <climits>

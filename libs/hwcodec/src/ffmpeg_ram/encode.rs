@@ -105,7 +105,9 @@ fn linux_support_allwinner() -> bool {
         feature = "allwinner",
         target_os = "linux",
         target_arch = "aarch64",
-        target_env = "gnu"
+        target_env = "gnu",
+        target_endian = "little",
+        target_pointer_width = "64"
     )) && std::path::Path::new("/dev/cedar_dev_ve2").exists()
 }
 

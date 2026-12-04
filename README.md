@@ -54,7 +54,19 @@
 
 在支持 WebCodecs 的浏览器中，通过 HTTPS 打开控制台后，可在视频模式中选择「H.264 直连（WebSocket）」。
 
-在配备 `/dev/cedar_dev_ve2` 的 A733 上，可在 Linux ARM64（glibc）构建时添加 `--features allwinner`，启用 Allwinner VE 的 H.264 和 H.265 编码。运行环境需能找到 `libs/hwcodec/cpp/allwinner/lib` 中对应的厂商库。使用板卡 SDK 提供的兼容库时，可在构建时用 `ONE_KVM_ALLWINNER_LIB_DIR` 指定其目录。
+### 构建 Allwinner VE 编码支持
+
+`allwinner` 特性仅支持小端 ARM64 Linux（glibc，`aarch64-unknown-linux-gnu`）。在配备 Cedar VE2 驱动的 A733 上，它提供 H.264 和 H.265 硬件编码，运行时需要 `/dev/cedar_dev`、`/dev/cedar_dev_ve2` 和 `/dev/dma_heap/system`。交叉编译时使用与板卡系统兼容的 ARM64 工具链和 sysroot。准备 CedarC 2.0 源码后构建：
+
+```bash
+git clone --depth 1 --branch aiot-linux-v1.5.0 \
+  https://gitlab.com/tina5.0_aiot/media/cedarc-release/libcedarc_v2.0.git ../libcedarc-v2.0
+git -C ../libcedarc-v2.0 checkout --detach 243f2cbe84a817344d2502f4dd3d66b81338282f
+ONE_KVM_ALLWINNER_SOURCE_DIR="$PWD/../libcedarc-v2.0" \
+  cargo build --release --target aarch64-unknown-linux-gnu --features allwinner
+```
+
+Cargo 从源码编译 `libvencoder.so`、`libvenc_base.so`、`libMemAdapter.so` 和 `libcdc_base.so`。仓库提供 `libVE.so` 和 `libvenc_codec.so`，也可用 `ONE_KVM_ALLWINNER_LIB_DIR` 指向板卡 SDK 的兼容版本。六个运行库汇集到 `hwcodec` 的 `OUT_DIR/allwinner/`，默认可在 `target/aarch64-unknown-linux-gnu/release/build/` 下找到。部署时将这六个 `.so` 安装到动态链接器搜索路径，或在运行 One-KVM 时把该目录加入 `LD_LIBRARY_PATH`。
 
 ## 安装使用
 
