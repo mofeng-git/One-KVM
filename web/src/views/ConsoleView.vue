@@ -2092,16 +2092,6 @@ async function handleWol(mac: string) {
   }
 }
 
-let lastHidErrorAt = 0
-function handleHidError(_error: unknown, _operation: string) {
-  const now = Date.now()
-  if (now - lastHidErrorAt < 2000) return
-  lastHidErrorAt = now
-  toast.error('Input connection unavailable', {
-    description: 'Input was not sent. Wait for the HID connection to recover.',
-  })
-}
-
 async function transmitKeyboardEvent(type: 'down' | 'up', key: CanonicalKey, modifier?: number) {
   if (videoMode.value !== 'mjpeg') {
     const event: HidKeyboardEvent = {
@@ -2117,7 +2107,7 @@ async function transmitKeyboardEvent(type: 'down' | 'up', key: CanonicalKey, mod
 }
 
 function sendKeyboardEvent(type: 'down' | 'up', key: CanonicalKey, modifier?: number) {
-  transmitKeyboardEvent(type, key, modifier).catch(err => handleHidError(err, `keyboard ${type}`))
+  void transmitKeyboardEvent(type, key, modifier).catch(() => {})
 }
 
 function cancelShortcut() {
@@ -2192,11 +2182,10 @@ function sendMouseEvent(data: { type: 'move' | 'move_abs' | 'down' | 'up' | 'scr
       button: data.button === 'left' ? 0 : data.button === 'middle' ? 1 : data.button === 'right' ? 2 : undefined,
       scroll: data.scroll,
     }
-    const sent = webrtc.sendMouse(event)
-    if (!sent) handleHidError(null, 'mouse')
+    webrtc.sendMouse(event)
     return // Do not switch transports midway through a gesture.
   }
-  hidApi.mouse(data).catch(err => handleHidError(err, `mouse ${data.type}`))
+  void hidApi.mouse(data).catch(() => {})
 }
 
 function shouldBlockKey(e: KeyboardEvent): boolean {
