@@ -3,24 +3,19 @@
 //! This module provides V4L2 video capture, encoding, and streaming functionality.
 
 pub mod capture;
+pub mod capture_keep_alive;
 pub mod codec;
 pub mod codec_constraints;
 pub mod device;
 pub mod format;
 pub mod frame;
-#[cfg(feature = "desktop")]
 pub mod pipeline;
 pub mod recovery;
 pub mod signal;
-#[cfg(feature = "desktop")]
 pub mod snapshot;
-#[cfg(feature = "desktop")]
 pub mod stream_manager;
-#[cfg(feature = "desktop")]
 pub mod streamer;
-#[cfg(feature = "desktop")]
 pub mod traits;
-#[cfg(feature = "desktop")]
 pub mod types;
 
 pub use capture::{CaptureMeta, CaptureStream};

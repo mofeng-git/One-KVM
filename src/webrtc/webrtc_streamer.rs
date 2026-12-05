@@ -9,6 +9,7 @@ use tokio::sync::RwLock;
 use tracing::{debug, info, trace, warn};
 
 use crate::audio::{AudioController, OpusFrame};
+use crate::config::StreamConfig;
 use crate::error::{AppError, Result};
 use crate::events::{EventBus, StreamKind, SystemEvent};
 use crate::hid::HidController;
@@ -24,7 +25,7 @@ use crate::video::types::{
     VideoCodecType, VideoEncoderType,
 };
 
-use super::config::{TurnServer, WebRtcConfig};
+use super::config::WebRtcConfig;
 use super::signaling::{ConnectionState, IceCandidate, SdpAnswer, SdpOffer};
 use super::universal_session::{UniversalSession, UniversalSessionConfig};
 
@@ -52,6 +53,7 @@ pub struct WebRtcStreamerConfig {
     pub fps: u32,
     pub audio_enabled: bool,
     pub encoder_backend: Option<EncoderBackend>,
+    pub decoder: crate::config::VideoDecoderMode,
 }
 
 impl Default for WebRtcStreamerConfig {
@@ -65,6 +67,7 @@ impl Default for WebRtcStreamerConfig {
             fps: 30,
             audio_enabled: false,
             encoder_backend: None,
+            decoder: Default::default(),
         }
     }
 }
@@ -101,6 +104,7 @@ pub struct SessionInfo {
 }
 
 pub struct WebRtcStreamer {
+    capture_keep_alive: crate::video::capture_keep_alive::CaptureKeepAlive,
     config: RwLock<WebRtcStreamerConfig>,
     video_codec: RwLock<VideoCodecType>,
     video_pipeline: RwLock<Option<Arc<SharedVideoPipeline>>>,
@@ -121,7 +125,15 @@ impl WebRtcStreamer {
     }
 
     pub fn with_config(config: WebRtcStreamerConfig) -> Arc<Self> {
+        Self::with_capture_keep_alive(config, Default::default())
+    }
+
+    pub(crate) fn with_capture_keep_alive(
+        config: WebRtcStreamerConfig,
+        capture_keep_alive: crate::video::capture_keep_alive::CaptureKeepAlive,
+    ) -> Arc<Self> {
         let streamer = Arc::new(Self {
+            capture_keep_alive,
             config: RwLock::new(config.clone()),
             video_codec: RwLock::new(config.video_codec),
             video_pipeline: RwLock::new(None),
@@ -214,10 +226,6 @@ impl WebRtcStreamer {
         }
     }
 
-    fn should_stop_pipeline(session_count: usize, subscriber_count: usize) -> bool {
-        session_count == 0 && subscriber_count == 0
-    }
-
     async fn stop_pipeline_if_idle(&self, reason: &str) {
         let session_count = self.sessions.read().await.len();
         let pipeline = self.video_pipeline.read().await.clone();
@@ -227,7 +235,10 @@ impl WebRtcStreamer {
         };
 
         let subscriber_count = pipeline.subscriber_count();
-        if Self::should_stop_pipeline(session_count, subscriber_count) {
+        if self
+            .capture_keep_alive
+            .is_idle(session_count + subscriber_count)
+        {
             info!(
                 "{} stopping video pipeline (sessions={}, subscribers={})",
                 reason, session_count, subscriber_count
@@ -316,6 +327,9 @@ impl WebRtcStreamer {
         };
 
         if sessions_to_reconnect.is_empty() {
+            if self.capture_keep_alive.is_enabled() {
+                self.ensure_video_pipeline().await?;
+            }
             return Ok(0);
         }
 
@@ -511,11 +525,15 @@ impl WebRtcStreamer {
                 bitrate_preset: config.bitrate_preset,
                 fps: config.fps,
                 encoder_backend: config.encoder_backend,
+                decoder: config.decoder,
             }
         };
 
         info!("Creating shared video pipeline for {:?}", codec);
-        let pipeline = SharedVideoPipeline::new(pipeline_config)?;
+        let pipeline = SharedVideoPipeline::with_capture_keep_alive(
+            pipeline_config,
+            self.capture_keep_alive.clone(),
+        )?;
         let capture_device = self.capture_device.read().await.clone();
         if let Some(device) = capture_device {
             pipeline.set_state_notifier(Self::build_pipeline_state_notifier(
@@ -911,29 +929,21 @@ impl WebRtcStreamer {
         self.notify_device_info_dirty().await;
     }
 
-    /// Update encoder backend (software/hardware selection)
-    pub async fn update_encoder_backend(&self, encoder_backend: Option<EncoderBackend>) {
-        // Close all existing sessions - they need to reconnect with new encoder
-        let session_count = self.close_all_sessions().await;
-        if session_count > 0 {
-            info!(
-                "Closed {} existing sessions due to encoder backend change",
-                session_count
-            );
+    pub async fn update_video_codecs(
+        &self,
+        encoder_backend: Option<EncoderBackend>,
+        decoder: crate::config::VideoDecoderMode,
+    ) -> Result<()> {
+        // A viewer may reconnect as soon as its old session closes.
+        {
+            let mut config = self.config.write().await;
+            config.encoder_backend = encoder_backend;
+            config.decoder = decoder;
         }
-        if let Err(error) = self.stop_video_pipeline_and_release().await {
-            warn!(
-                "Failed to release video pipeline for encoder backend change: {}",
-                error
-            );
-            return;
-        }
-
-        // Update config
-        let mut config = self.config.write().await;
-        config.encoder_backend = encoder_backend;
-
-        info!("WebRTC encoder backend updated: {:?}", encoder_backend);
+        self.close_all_sessions().await;
+        self.stop_video_pipeline_and_release().await?;
+        info!("WebRTC codec settings updated: encoder={encoder_backend:?}, MJPEG decoder={decoder:?}");
+        Ok(())
     }
 
     /// Check if current encoder configuration uses hardware encoding
@@ -962,56 +972,9 @@ impl WebRtcStreamer {
         }
     }
 
-    /// Update ICE configuration (STUN/TURN servers)
-    ///
-    /// Note: Changes take effect for new sessions only.
-    /// Existing sessions need to be reconnected to use the new ICE config.
-    ///
-    /// If both stun_server and turn_server are empty/None, uses baked-in public STUN.
-    pub async fn update_ice_config(
-        &self,
-        stun_server: Option<String>,
-        turn_server: Option<String>,
-        turn_username: Option<String>,
-        turn_password: Option<String>,
-    ) {
-        let mut config = self.config.write().await;
-
-        // Clear existing servers
-        config.webrtc.stun_servers.clear();
-        config.webrtc.turn_servers.clear();
-
-        // Check if user configured custom servers
-        let has_custom_stun = stun_server.as_ref().map(|s| !s.is_empty()).unwrap_or(false);
-        let has_custom_turn = turn_server.as_ref().map(|s| !s.is_empty()).unwrap_or(false);
-
-        // If no custom servers, use baked-in public STUN
-        if !has_custom_stun && !has_custom_turn {
-            use crate::webrtc::config::public_ice;
-            let stun = public_ice::stun_server().to_string();
-            info!("Using public STUN server: {}", stun);
-            config.webrtc.stun_servers.push(stun);
-        } else {
-            // Use custom servers
-            if let Some(ref stun) = stun_server {
-                if !stun.is_empty() {
-                    config.webrtc.stun_servers.push(stun.clone());
-                    info!("Using custom STUN server: {}", stun);
-                }
-            }
-            if let Some(ref turn) = turn_server {
-                if !turn.is_empty() {
-                    let username = turn_username.unwrap_or_default();
-                    let credential = turn_password.unwrap_or_default();
-                    config.webrtc.turn_servers.push(TurnServer::new(
-                        turn.clone(),
-                        username.clone(),
-                        credential,
-                    ));
-                    info!("Using custom TURN server: {} (user: {})", turn, username);
-                }
-            }
-        }
+    /// Update ICE settings for new sessions.
+    pub(crate) async fn update_ice_config(&self, config: &StreamConfig) {
+        self.config.write().await.webrtc.apply_ice_settings(config);
     }
 
     /// Set HID controller for DataChannel
@@ -1035,7 +998,8 @@ impl WebRtcStreamer {
     // === Session Management ===
 
     /// Create a new WebRTC session
-    pub async fn create_session(&self) -> Result<String> {
+    pub async fn create_session(self: &Arc<Self>, auth: crate::auth::Session) -> Result<String> {
+        if auth.is_expired() { return Err(AppError::AuthError("Session expired".into())); }
         let session_id = uuid::Uuid::new_v4().to_string();
         let codec = *self.video_codec.read().await;
 
@@ -1068,6 +1032,9 @@ impl WebRtcStreamer {
         let mut session =
             UniversalSession::new(session_config.clone(), session_id.clone(), event_bus).await?;
 
+        session.auth_session_id = auth.id.clone();
+        session.auth_session = Some(auth.clone());
+
         // Set HID controller if available
         // Note: We DON'T create a data channel here - the frontend creates it.
         // The server only receives it via on_data_channel callback set in set_hid_controller().
@@ -1077,6 +1044,7 @@ impl WebRtcStreamer {
             session.set_hid_controller(hid.clone());
         }
 
+        let mut connection_state = session.state_watch();
         let session = Arc::new(session);
 
         // Subscribe to video pipeline frames
@@ -1112,7 +1080,30 @@ impl WebRtcStreamer {
             self.sessions.read().await.len()
         );
 
+        let weak = Arc::downgrade(self);
+        let owned_id = session_id.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = auth.ended() => {},
+                _ = async {
+                    loop {
+                        if matches!(*connection_state.borrow(), ConnectionState::Closed | ConnectionState::Failed) { break; }
+                        if connection_state.changed().await.is_err() { break; }
+                    }
+                } => {},
+            }
+            if let Some(streamer) = weak.upgrade() {
+                let _ = streamer.close_session(&owned_id).await;
+            }
+        });
         Ok(session_id)
+    }
+
+    pub async fn require_owner(&self, id: &str, auth: &crate::auth::Session) -> Result<()> {
+        let sessions = self.sessions.read().await;
+        if !auth.is_expired() && sessions.get(id).is_some_and(|s| s.auth_session_id == auth.id) { return Ok(()); }
+        Err(AppError::AuthError("WebRTC session does not belong to this login".into()))
     }
 
     /// Handle SDP offer
@@ -1412,6 +1403,7 @@ impl crate::video::traits::VideoOutput for WebRtcStreamer {
 impl Default for WebRtcStreamer {
     fn default() -> Self {
         Self {
+            capture_keep_alive: Default::default(),
             config: RwLock::new(WebRtcStreamerConfig::default()),
             video_codec: RwLock::new(VideoCodecType::H264),
             video_pipeline: RwLock::new(None),
@@ -1451,10 +1443,12 @@ mod tests {
 
     #[test]
     fn stop_pipeline_requires_no_sessions_and_no_subscribers() {
-        assert!(WebRtcStreamer::should_stop_pipeline(0, 0));
-        assert!(!WebRtcStreamer::should_stop_pipeline(1, 0));
-        assert!(!WebRtcStreamer::should_stop_pipeline(0, 1));
-        assert!(!WebRtcStreamer::should_stop_pipeline(2, 3));
+        let policy = crate::video::capture_keep_alive::CaptureKeepAlive::default();
+        for (sessions, subscribers, idle) in
+            [(0, 0, true), (1, 0, false), (0, 1, false), (2, 3, false)]
+        {
+            assert_eq!(policy.is_idle(sessions + subscribers), idle);
+        }
     }
 
     #[test]

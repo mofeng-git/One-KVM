@@ -1,5 +1,4 @@
 use arc_swap::ArcSwap;
-#[cfg(feature = "desktop")]
 use parking_lot::Mutex as ParkingMutex;
 use parking_lot::RwLock as ParkingRwLock;
 use std::collections::{HashMap, VecDeque};
@@ -7,24 +6,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
-#[cfg(feature = "desktop")]
 use tracing::debug;
 use tracing::{info, warn};
 
 /// Generation token paired with `client_id` so [`unregister_client`] ignores stale drops.
 pub type ClientGeneration = u64;
-
-#[cfg(feature = "desktop")]
 use crate::video::codec::traits::{Encoder, EncoderConfig};
-#[cfg(feature = "desktop")]
 use crate::video::codec::JpegEncoder;
-#[cfg(feature = "desktop")]
 use crate::video::format::PixelFormat;
 use crate::video::VideoFrame;
 
 pub type ClientId = String;
-
-#[cfg(feature = "desktop")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RawFrameFingerprint {
     resolution: crate::video::format::Resolution,
@@ -35,8 +27,6 @@ struct RawFrameFingerprint {
     hash: u64,
     quality: u32,
 }
-
-#[cfg(feature = "desktop")]
 struct JpegEncoderState {
     encoder: JpegEncoder,
     last_input: Option<RawFrameFingerprint>,
@@ -47,6 +37,7 @@ struct JpegEncoderState {
 pub struct ClientSession {
     pub id: ClientId,
     pub generation: ClientGeneration,
+    keep_on_reconfigure: bool,
     pub connected_at: Instant,
     pub last_activity: Instant,
     pub frames_sent: u64,
@@ -59,6 +50,7 @@ impl ClientSession {
         Self {
             id,
             generation,
+            keep_on_reconfigure: false,
             connected_at: now,
             last_activity: now,
             frames_sent: 0,
@@ -133,7 +125,6 @@ pub struct MjpegStreamHandler {
     last_frame_ts: ParkingRwLock<Option<Instant>>,
     dropped_same_frames: AtomicU64,
     max_drop_same_frames: AtomicU64,
-    #[cfg(feature = "desktop")]
     jpeg_encoder: ParkingMutex<Option<JpegEncoderState>>,
     jpeg_quality: AtomicU64,
 }
@@ -152,7 +143,6 @@ impl MjpegStreamHandler {
             sequence: AtomicU64::new(0),
             clients: ParkingRwLock::new(HashMap::new()),
             next_generation: AtomicU64::new(1),
-            #[cfg(feature = "desktop")]
             jpeg_encoder: ParkingMutex::new(None),
             auto_pause_config: ParkingRwLock::new(AutoPauseConfig::default()),
             last_frame_ts: ParkingRwLock::new(None),
@@ -184,18 +174,12 @@ impl MjpegStreamHandler {
         }
 
         let frame = if !frame.format.is_compressed() {
-            #[cfg(feature = "desktop")]
             match self.encode_to_jpeg(&frame) {
                 Ok(jpeg_frame) => jpeg_frame,
                 Err(e) => {
                     warn!("Failed to encode frame to JPEG: {}", e);
                     return;
                 }
-            }
-            #[cfg(not(feature = "desktop"))]
-            {
-                warn!("Dropping non-JPEG frame because this build has no JPEG encoder");
-                return;
             }
         } else {
             frame
@@ -232,8 +216,6 @@ impl MjpegStreamHandler {
 
         let _ = self.frame_notify.send(());
     }
-
-    #[cfg(feature = "desktop")]
     fn encode_to_jpeg(&self, frame: &VideoFrame) -> Result<VideoFrame, String> {
         let resolution = frame.resolution;
         let sequence = self.sequence.load(Ordering::Relaxed);
@@ -350,8 +332,13 @@ impl MjpegStreamHandler {
 
     /// Connects `client_id`; return value must be passed to [`unregister_client`].
     pub fn register_client(&self, client_id: ClientId) -> ClientGeneration {
+        self.register(client_id, false)
+    }
+
+    fn register(&self, client_id: ClientId, keep_on_reconfigure: bool) -> ClientGeneration {
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
-        let session = ClientSession::new(client_id.clone(), generation);
+        let mut session = ClientSession::new(client_id.clone(), generation);
+        session.keep_on_reconfigure = keep_on_reconfigure;
         self.clients.write().insert(client_id.clone(), session);
         info!(
             "Client {} connected (total: {})",
@@ -422,11 +409,11 @@ impl MjpegStreamHandler {
         self.frame_notify.subscribe()
     }
 
-    pub fn disconnect_non_vnc_clients(&self) {
+    pub fn disconnect_http_clients(&self) {
         let count = {
             let mut clients = self.clients.write();
             let before = clients.len();
-            clients.retain(|id, _| id.starts_with("vnc-"));
+            clients.retain(|_, session| session.keep_on_reconfigure);
             before - clients.len()
         };
         let remaining = self.client_count();
@@ -437,7 +424,7 @@ impl MjpegStreamHandler {
             );
         }
         // Wake all subscribers. HTTP MJPEG clients will close, while persistent
-        // consumers such as VNC wait for the next frame after capture restarts.
+        // plugin subscribers wait for the next frame after capture restarts.
         self.set_offline();
     }
 }
@@ -456,6 +443,11 @@ impl ClientGuard {
             generation,
             handler,
         }
+    }
+
+    pub(crate) fn persistent(client_id: ClientId, handler: Arc<MjpegStreamHandler>) -> Self {
+        let generation = handler.register(client_id.clone(), true);
+        Self { client_id, generation, handler }
     }
 
     pub fn id(&self) -> &ClientId {
@@ -570,8 +562,6 @@ mod tests {
     use super::*;
     use crate::video::{format::Resolution, PixelFormat};
     use bytes::Bytes;
-
-    #[cfg(feature = "desktop")]
     fn raw_frame(resolution: Resolution, sequence: u64) -> VideoFrame {
         VideoFrame::new(
             Bytes::from(vec![
@@ -587,8 +577,6 @@ mod tests {
             sequence,
         )
     }
-
-    #[cfg(feature = "desktop")]
     #[test]
     fn raw_cache_reuses_bytes_but_invalidates_on_input_and_quality_changes() {
         let handler = Arc::new(MjpegStreamHandler::with_drop_limit(0));
@@ -632,8 +620,6 @@ mod tests {
             changed_pixels.data().as_ptr()
         );
     }
-
-    #[cfg(feature = "desktop")]
     #[test]
     fn raw_duplicates_skip_publication_but_forced_refresh_reuses_jpeg() {
         let handler = Arc::new(MjpegStreamHandler::new());

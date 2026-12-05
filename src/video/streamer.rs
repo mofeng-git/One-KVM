@@ -164,6 +164,7 @@ impl StreamerState {
 /// Video streamer service
 pub struct Streamer {
     config: RwLock<StreamerConfig>,
+    capture_keep_alive: super::capture_keep_alive::CaptureKeepAlive,
     mjpeg_handler: Arc<MjpegStreamHandler>,
     pub(crate) snapshot_slot: super::snapshot::SnapshotSlot,
     current_device: RwLock<Option<VideoDeviceInfo>>,
@@ -193,10 +194,16 @@ pub struct Streamer {
 }
 
 impl Streamer {
-    /// Create a new streamer
+    /// Read-only shared policy; VideoStreamManager owns configuration changes.
+    pub(crate) fn capture_policy(&self) -> super::capture_keep_alive::CaptureKeepAlive {
+        self.capture_keep_alive.clone()
+    }
+
+    /// Create a new streamer.
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             config: RwLock::new(StreamerConfig::default()),
+            capture_keep_alive: Default::default(),
             mjpeg_handler: Arc::new(MjpegStreamHandler::new()),
             snapshot_slot: Default::default(),
             current_device: RwLock::new(None),
@@ -222,6 +229,7 @@ impl Streamer {
     pub fn with_config(config: StreamerConfig) -> Arc<Self> {
         Arc::new(Self {
             config: RwLock::new(config),
+            capture_keep_alive: Default::default(),
             mjpeg_handler: Arc::new(MjpegStreamHandler::new()),
             snapshot_slot: Default::default(),
             current_device: RwLock::new(None),
@@ -376,7 +384,7 @@ impl Streamer {
         // IMPORTANT: Disconnect all MJPEG clients FIRST before stopping capture
         // This prevents race conditions where clients try to reconnect and reopen the device
         debug!("Disconnecting HTTP MJPEG clients before config change...");
-        self.mjpeg_handler.disconnect_non_vnc_clients();
+        self.mjpeg_handler.disconnect_http_clients();
 
         // Give clients time to receive the disconnect signal and close their connections
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -718,7 +726,7 @@ impl Streamer {
 
                     // Check auto-pause configuration
                     let config = monitor_handler.auto_pause_config();
-                    if !config.enabled {
+                    if !config.enabled || streamer.capture_keep_alive.is_enabled() {
                         zero_since = None;
                         continue;
                     }
@@ -830,7 +838,10 @@ impl Streamer {
             if self.direct_stop.load(Ordering::Relaxed) {
                 break 'session;
             }
-            if self.mjpeg_handler.client_count() == 0 {
+            if self
+                .capture_keep_alive
+                .is_idle(self.mjpeg_handler.client_count() as usize)
+            {
                 let since = no_consumers_since.get_or_insert_with(std::time::Instant::now);
                 if since.elapsed() >= Duration::from_secs(IDLE_STOP_DELAY_SECS) {
                     info!("No MJPEG consumers during recovery; stopping capture");
@@ -1038,7 +1049,7 @@ impl Streamer {
             // ── Inner capture loop ──────────────────────────────────────────────
             'capture: while !self.direct_stop.load(Ordering::Relaxed) {
                 let mjpeg_clients = self.mjpeg_handler.client_count();
-                if mjpeg_clients == 0 {
+                if self.capture_keep_alive.is_idle(mjpeg_clients as usize) {
                     if idle_since.is_none() {
                         idle_since = Some(std::time::Instant::now());
                         trace!("No active video consumers, starting idle timer");
@@ -1526,6 +1537,7 @@ impl Streamer {
 impl Default for Streamer {
     fn default() -> Self {
         Self {
+            capture_keep_alive: Default::default(),
             config: RwLock::new(StreamerConfig::default()),
             mjpeg_handler: Arc::new(MjpegStreamHandler::new()),
             snapshot_slot: Default::default(),

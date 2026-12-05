@@ -1,6 +1,7 @@
 pub mod config;
 pub mod devices;
 pub mod extensions;
+#[cfg(feature = "terminal")]
 pub mod terminal;
 
 mod account;
@@ -10,6 +11,7 @@ mod auth;
 mod hid_api;
 mod host_power;
 mod inventory;
+#[cfg(feature = "mcp")]
 mod mcp;
 #[cfg(unix)]
 mod msd_api;
@@ -26,6 +28,7 @@ pub use auth::*;
 pub use hid_api::*;
 pub use host_power::*;
 pub use inventory::*;
+#[cfg(feature = "mcp")]
 pub use mcp::*;
 #[cfg(unix)]
 pub use msd_api::*;
@@ -49,7 +52,6 @@ use crate::config::StreamMode;
 use crate::diagnostics::{get_device_info, get_disk_space, DeviceInfo, DiskSpaceInfo};
 use crate::error::{AppError, Result};
 use crate::platform::PlatformCapabilities;
-use crate::runtime::ConfigApplyOptions;
 use crate::state::AppState;
 use crate::update::{UpdateChannel, UpdateOverviewResponse, UpdateStatusResponse, UpgradeRequest};
 use crate::utils::list_serial_ports;

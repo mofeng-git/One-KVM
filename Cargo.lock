@@ -60,7 +60,9 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 
 [[package]]
 name = "alsa"
-version = "0.11.0"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3f93573e7ddb15145d27c58c0fa0a452faad9f5452ac17ed4554ea035ea9b71"
 dependencies = [
  "alsa-sys",
  "bitflags 2.13.2",
@@ -70,10 +72,11 @@ dependencies = [
 
 [[package]]
 name = "alsa-sys"
-version = "0.4.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad7569085a265dd3f607ebecce7458eaab2132a84393534c95b18dcbc3f31e04"
+checksum = "f0320138053ef93099f168102c37b46ac0b9c53affc56ef7696633ad5477e2be"
 dependencies = [
+ "cc",
  "libc",
  "pkg-config",
 ]
@@ -592,20 +595,6 @@ name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
-dependencies = [
- "bytemuck_derive",
-]
-
-[[package]]
-name = "bytemuck_derive"
-version = "1.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.6",
-]
 
 [[package]]
 name = "byteorder"
@@ -895,9 +884,8 @@ dependencies = [
 
 [[package]]
 name = "cpal"
-version = "0.18.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1"
+version = "0.19.0"
+source = "git+https://github.com/RustAudio/cpal?rev=8e836f5b926283fd4c455092c4eef35c5a0da9e0#8e836f5b926283fd4c455092c4eef35c5a0da9e0"
 dependencies = [
  "alsa",
  "block2",
@@ -1859,6 +1847,7 @@ dependencies = [
  "bytes",
  "cc",
  "log",
+ "pkg-config",
  "serde",
  "serde_derive",
  "serde_json",
@@ -2373,6 +2362,7 @@ name = "libyuv"
 version = "0.1.0"
 dependencies = [
  "bindgen",
+ "pkg-config",
 ]
 
 [[package]]
@@ -2407,6 +2397,17 @@ name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+
+[[package]]
+name = "lzma-sys"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fda04ab3764e6cde78b9974eec4f779acaba7c4e84b36eca3cf77c581b85d27"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+]
 
 [[package]]
 name = "macaddr"
@@ -2904,7 +2905,6 @@ dependencies = [
  "bytes",
  "clap",
  "cpal",
- "des",
  "futures",
  "gpio-cdev",
  "hwcodec",
@@ -2913,23 +2913,18 @@ dependencies = [
  "mime_guess",
  "nix 0.31.3",
  "one-kvm-bluetooth-hid",
+ "one-kvm-plugin-sdk",
  "openssl",
  "parking_lot",
- "protobuf",
- "protobuf-codegen",
  "rand 0.10.3",
  "rcgen 0.14.10",
  "reqwest",
  "rmcp",
  "rtp",
- "rtsp-types",
  "rust-embed",
- "sdp-types",
  "serde",
  "serde_json",
  "serialport",
- "sha2 0.11.0",
- "sodiumoxide",
  "sqlx",
  "tempfile",
  "thiserror 2.0.20",
@@ -2937,7 +2932,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
- "toml_edit",
  "totp-rs",
  "tower-http",
  "tracing",
@@ -2954,6 +2948,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "one-kvm-airferry-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "cmake",
+ "crc32fast",
+ "libc",
+ "lzma-sys",
+ "pkg-config",
+ "qr-protocol",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "transfer-engine",
+]
+
+[[package]]
 name = "one-kvm-bluetooth-hid"
 version = "0.1.0"
 dependencies = [
@@ -2962,6 +2974,141 @@ dependencies = [
  "dbus-crossroads",
  "dbus-tokio",
  "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "one-kvm-plugin-airferry"
+version = "0.2.9"
+dependencies = [
+ "anyhow",
+ "one-kvm-airferry-core",
+ "one-kvm-plugin-sdk",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "one-kvm-plugin-easyfrp"
+version = "0.2.9"
+dependencies = [
+ "anyhow",
+ "one-kvm-plugin-sdk",
+ "serde",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "one-kvm-plugin-easytier"
+version = "0.2.9"
+dependencies = [
+ "anyhow",
+ "one-kvm-plugin-sdk",
+ "serde",
+ "tokio",
+ "toml_edit",
+]
+
+[[package]]
+name = "one-kvm-plugin-frpc"
+version = "0.2.9"
+dependencies = [
+ "anyhow",
+ "one-kvm-plugin-sdk",
+ "serde",
+ "tokio",
+ "toml_edit",
+]
+
+[[package]]
+name = "one-kvm-plugin-gostc"
+version = "0.2.9"
+dependencies = [
+ "anyhow",
+ "one-kvm-plugin-sdk",
+ "serde",
+ "tokio",
+]
+
+[[package]]
+name = "one-kvm-plugin-rtsp"
+version = "0.2.9"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "one-kvm-plugin-sdk",
+ "rand 0.10.3",
+ "rtp",
+ "rtsp-types",
+ "sdp-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "webrtc-util",
+]
+
+[[package]]
+name = "one-kvm-plugin-rustdesk"
+version = "0.2.9"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "one-kvm-plugin-sdk",
+ "openssl",
+ "parking_lot",
+ "protobuf",
+ "protobuf-codegen",
+ "rand 0.10.3",
+ "serde",
+ "serde_json",
+ "sodiumoxide",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "one-kvm-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bytes",
+ "futures",
+ "libc",
+ "reqwest",
+ "rtp",
+ "serde",
+ "serde_json",
+ "socket2 0.6.5",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing-subscriber",
+ "typeshare",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "one-kvm-plugin-vnc"
+version = "0.2.9"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "des",
+ "one-kvm-plugin-sdk",
+ "rand 0.10.3",
  "serde",
  "serde_json",
  "tokio",
@@ -3365,6 +3512,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "qr-protocol"
+version = "1.2.8"
+dependencies = [
+ "crc32fast",
+ "raptorq-core",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "xz2",
+ "zstd",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3448,6 +3607,19 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "raptorq"
+version = "2.0.1"
+
+[[package]]
+name = "raptorq-core"
+version = "1.2.8"
+source = "git+https://github.com/UR-SillyB/AirFerry?rev=8a72ab86dee9d8f19b74bfec56c270101c5980ba#8a72ab86dee9d8f19b74bfec56c270101c5980ba"
+dependencies = [
+ "raptorq",
+ "thiserror 1.0.69",
+]
 
 [[package]]
 name = "rcgen"
@@ -4792,16 +4964,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tracing-serde"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "704b1aeb7be0d0a84fc9828cae51dab5970fee5088f83d1dd7ee6f6246fc6ff1"
-dependencies = [
- "serde",
- "tracing-core",
-]
-
-[[package]]
 name = "tracing-subscriber"
 version = "0.3.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4811,15 +4973,23 @@ dependencies = [
  "nu-ansi-term",
  "once_cell",
  "regex-automata",
- "serde",
- "serde_json",
  "sharded-slab",
  "smallvec",
  "thread_local",
  "tracing",
  "tracing-core",
  "tracing-log",
- "tracing-serde",
+]
+
+[[package]]
+name = "transfer-engine"
+version = "1.2.8"
+dependencies = [
+ "qr-protocol",
+ "raptorq",
+ "raptorq-core",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -5644,6 +5814,15 @@ name = "xxhash-rust"
 version = "0.8.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aee1b19627c7c60102ab80d3a9cbe18de90bfe03bfa6c3715447681f0e8c8af6"
+
+[[package]]
+name = "xz2"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "388c44dc09d76f1536602ead6d325eb532f5c122f17782bd57fb47baeeb767e2"
+dependencies = [
+ "lzma-sys",
+]
 
 [[package]]
 name = "yasna"

@@ -27,7 +27,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -90,6 +90,7 @@ impl Default for StreamManagerConfig {
 /// - **WebRtcStreamer**: High-level WebRTC manager with multi-codec support (new)
 /// - **H264SessionManager**: Legacy WebRTC manager (for backward compatibility)
 pub struct VideoStreamManager {
+    capture_keep_alive: super::capture_keep_alive::CaptureKeepAlive,
     /// Current streaming mode
     mode: RwLock<StreamMode>,
     /// MJPEG streamer (handles video capture and MJPEG distribution)
@@ -102,6 +103,7 @@ pub struct VideoStreamManager {
     config_store: RwLock<Option<ConfigStore>>,
     /// Codec constraints derived from services that are actually running.
     runtime_codec_constraints: RwLock<Option<StreamCodecConstraints>>,
+    pub(crate) format_lock: Mutex<()>,
     /// Mode switching lock to prevent concurrent switch requests
     switching: AtomicBool,
     /// Current mode switch transaction ID (set while switching=true)
@@ -115,15 +117,32 @@ impl VideoStreamManager {
         webrtc_streamer: Arc<dyn VideoOutput>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            capture_keep_alive: streamer.capture_policy(),
             mode: RwLock::new(StreamMode::Mjpeg),
             streamer,
             webrtc_streamer,
             events: RwLock::new(None),
             config_store: RwLock::new(None),
             runtime_codec_constraints: RwLock::new(None),
+            format_lock: Mutex::new(()),
             switching: AtomicBool::new(false),
             transition_id: RwLock::new(None),
         })
+    }
+
+    /// The manager is the single writer of the shared capture policy.
+    pub fn set_keep_capture_alive(&self, enabled: bool) {
+        self.capture_keep_alive.set_enabled(enabled);
+    }
+
+    /// Start/restart persistent capture after initialization or a configuration change.
+    /// Device unavailability is recoverable and must not prevent saving configuration.
+    pub async fn resume_capture_if_requested(self: &Arc<Self>) {
+        if self.capture_keep_alive.is_enabled() {
+            if let Err(error) = self.start().await {
+                tracing::warn!("Persistent capture waiting for capture device: {}", error);
+            }
+        }
     }
 
     /// Check if mode switching is in progress
@@ -157,12 +176,7 @@ impl VideoStreamManager {
             return constraints.clone();
         }
 
-        if let Some(ref config_store) = *self.config_store.read().await {
-            let config = config_store.get();
-            StreamCodecConstraints::from_config(&config)
-        } else {
-            StreamCodecConstraints::unrestricted()
-        }
+        StreamCodecConstraints::unrestricted()
     }
 
     /// Get current streaming mode
@@ -424,6 +438,11 @@ impl VideoStreamManager {
                 }
 
                 self.sync_webrtc_capture_source("for WebRTC mode").await;
+                if self.capture_keep_alive.is_enabled() {
+                    self.webrtc_streamer
+                        .ensure_video_pipeline_for_external()
+                        .await?;
+                }
 
                 let codec = self.webrtc_streamer.current_video_codec().await;
                 let is_hardware = self.webrtc_streamer.is_hardware_encoding().await;
@@ -440,9 +459,7 @@ impl VideoStreamManager {
 
         // 5. Update configuration store if available
         if let Some(ref config_store) = *self.config_store.read().await {
-            let mut config = (*config_store.get()).clone();
-            config.stream.mode = new_mode.clone();
-            if let Err(e) = config_store.set(config).await {
+            if let Err(e) = config_store.update(|config| config.stream.mode = new_mode.clone()).await {
                 warn!("Failed to persist stream mode to config: {}", e);
             }
         }
@@ -542,6 +559,11 @@ impl VideoStreamManager {
                 }
 
                 self.sync_webrtc_capture_source("before start").await;
+                if self.capture_keep_alive.is_enabled() {
+                    self.webrtc_streamer
+                        .ensure_video_pipeline_for_external()
+                        .await?;
+                }
             }
         }
 
@@ -557,7 +579,9 @@ impl VideoStreamManager {
                 self.streamer.stop().await?;
             }
             StreamMode::WebRTC => {
-                self.webrtc_streamer.close_all_sessions().await;
+                self.webrtc_streamer
+                    .close_all_sessions_and_release_device()
+                    .await?;
                 self.streamer.stop().await?;
             }
         }

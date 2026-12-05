@@ -19,7 +19,7 @@ use crate::state::{AppState, ShutdownAction};
 use crate::update::UpdateService;
 use crate::video::format::{PixelFormat, Resolution};
 use crate::video::{Streamer, VideoStreamManager};
-use crate::webrtc::{WebRtcStreamer, WebRtcStreamerConfig};
+use crate::webrtc::{WebRtcConfig, WebRtcStreamer, WebRtcStreamerConfig};
 
 use super::supervisor::RuntimeSupervisor;
 
@@ -94,7 +94,12 @@ impl RuntimeBuilder {
 
         let (video_format, video_resolution) = parse_video_config(&config);
         let streamer = build_streamer(&config, &events, video_format, video_resolution).await;
-        let webrtc = build_webrtc(&config, video_format, video_resolution);
+        let webrtc = build_webrtc(
+            &config,
+            video_format,
+            video_resolution,
+            streamer.capture_policy(),
+        );
 
         #[cfg(unix)]
         let otg_service = build_otg(&config).await;
@@ -175,10 +180,16 @@ impl RuntimeBuilder {
             data_dir.clone(),
         );
 
+        state
+            .stream_manager
+            .set_keep_capture_alive(config.stream.keep_capture_alive);
+        state.stream_manager.resume_capture_if_requested().await;
         start_uac_playback(&state, &config).await;
         start_watchdog(&state, &config).await;
         extensions.set_event_bus(events.clone()).await;
-        state.remote_access.start_configured(&config).await;
+        if let Err(error) = state.plugins.start(&state).await {
+            tracing::error!(%error, "Could not initialize plugin manager");
+        }
 
         let extension_config = config_store.get();
         extensions.start_enabled(&extension_config.extensions).await;
@@ -325,72 +336,27 @@ fn build_webrtc(
     config: &AppConfig,
     input_format: PixelFormat,
     resolution: Resolution,
+    capture_keep_alive: crate::video::capture_keep_alive::CaptureKeepAlive,
 ) -> Arc<WebRtcStreamer> {
-    let webrtc = WebRtcStreamer::with_config(WebRtcStreamerConfig {
-        resolution,
-        input_format,
-        fps: config.video.fps,
-        bitrate_preset: config.stream.bitrate_preset,
-        encoder_backend: crate::stream_encoder::encoder_type_to_backend(
-            config.stream.encoder.clone(),
-        ),
-        webrtc: build_ice_config(config),
-        ..Default::default()
-    });
+    let mut webrtc_config = WebRtcConfig::default();
+    webrtc_config.apply_ice_settings(&config.stream);
+    let webrtc = WebRtcStreamer::with_capture_keep_alive(
+        WebRtcStreamerConfig {
+            decoder: config.stream.decoder,
+            resolution,
+            input_format,
+            fps: config.video.fps,
+            bitrate_preset: config.stream.bitrate_preset,
+            encoder_backend: crate::stream_encoder::encoder_type_to_backend(
+                config.stream.encoder.clone(),
+            ),
+            webrtc: webrtc_config,
+            ..Default::default()
+        },
+        capture_keep_alive,
+    );
     tracing::info!("WebRTC streamer created");
     webrtc
-}
-
-fn build_ice_config(config: &AppConfig) -> crate::webrtc::config::WebRtcConfig {
-    let mut stun_servers = Vec::new();
-    let mut turn_servers = Vec::new();
-    let has_custom_stun = config
-        .stream
-        .stun_server
-        .as_ref()
-        .is_some_and(|server| !server.is_empty());
-    let has_custom_turn = config
-        .stream
-        .turn_server
-        .as_ref()
-        .is_some_and(|server| !server.is_empty());
-
-    if !has_custom_stun && !has_custom_turn {
-        let stun = crate::webrtc::config::public_ice::stun_server().to_string();
-        tracing::info!("Using public STUN server: {}", stun);
-        stun_servers.push(stun);
-    } else {
-        if let Some(stun) = config
-            .stream
-            .stun_server
-            .as_ref()
-            .filter(|server| !server.is_empty())
-        {
-            tracing::info!("Using custom STUN server: {}", stun);
-            stun_servers.push(stun.clone());
-        }
-        if let Some(turn) = config
-            .stream
-            .turn_server
-            .as_ref()
-            .filter(|server| !server.is_empty())
-        {
-            let username = config.stream.turn_username.clone().unwrap_or_default();
-            let credential = config.stream.turn_password.clone().unwrap_or_default();
-            turn_servers.push(crate::webrtc::config::TurnServer::new(
-                turn.clone(),
-                username.clone(),
-                credential,
-            ));
-            tracing::info!("Using custom TURN server: {} (user: {})", turn, username);
-        }
-    }
-
-    crate::webrtc::config::WebRtcConfig {
-        stun_servers,
-        turn_servers,
-        ..Default::default()
-    }
 }
 
 #[cfg(unix)]

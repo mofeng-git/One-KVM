@@ -64,6 +64,7 @@ impl FeatureCapability {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlatformCapabilities {
+    pub compiled_features: Vec<String>,
     pub mode: PlatformMode,
     pub mode_label: &'static str,
     pub video_capture: FeatureCapability,
@@ -73,14 +74,24 @@ pub struct PlatformCapabilities {
     pub msd: FeatureCapability,
     pub otg: FeatureCapability,
     pub audio: FeatureCapability,
-    pub rustdesk: FeatureCapability,
-    pub vnc: FeatureCapability,
     pub diagnostics: FeatureCapability,
     pub extensions: FeatureCapability,
     pub service_installation: FeatureCapability,
 }
 
 impl PlatformCapabilities {
+    pub fn compiled_features() -> Vec<String> {
+        [
+            ("redfish", cfg!(feature = "redfish")),
+            ("mcp", cfg!(feature = "mcp")),
+            ("terminal", cfg!(feature = "terminal")),
+        ]
+        .into_iter()
+        .filter(|(_, enabled)| *enabled)
+        .map(|(name, _)| name.to_string())
+        .collect()
+    }
+
     pub fn current() -> Self {
         #[cfg(windows)]
         {

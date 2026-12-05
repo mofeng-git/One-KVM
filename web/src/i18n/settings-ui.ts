@@ -15,8 +15,7 @@ export const settingsUiZh = {
   mcpRate: '请求频率（次/秒）',
   help: '查看提示',
   back: '返回控制台',
-  saveCapture: '保存采集设置',
-  saveEncoder: '保存编码设置',
+  saveVideoCodecs: '保存编解码设置',
   saveConnection: '保存连接设置',
   load: '系统监控',
   loadHelp:
@@ -76,8 +75,7 @@ export const settingsUiEn = {
   mcpRate: 'Requests per second',
   help: 'Show help',
   back: 'Back to console',
-  saveCapture: 'Save capture',
-  saveEncoder: 'Save encoder',
+  saveVideoCodecs: 'Save video codecs',
   saveConnection: 'Save connection',
   load: 'System monitoring',
   loadHelp:

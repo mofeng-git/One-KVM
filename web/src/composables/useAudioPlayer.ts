@@ -87,7 +87,7 @@ export function useAudioPlayer() {
 
       // Resume AudioContext (browser autoplay policy)
       if (audioContext?.state === 'suspended') {
-        await audioContext.resume()
+        void audioContext.resume().catch(() => {})
       }
 
       const url = buildWsUrl('/api/ws/audio')

@@ -11,7 +11,7 @@ use super::function::GadgetFunction;
 use super::hid::HidFunction;
 use super::msd::{MsdFunction, MsdInquiryStrings};
 use super::network::NetworkFunction;
-use crate::config::OtgNetworkConfig;
+use crate::config::{OtgNetworkConfig, OtgNetworkDriverMode};
 use crate::error::{AppError, Result};
 
 const REBIND_DELAY_MS: u64 = 300;
@@ -149,7 +149,13 @@ impl OtgGadgetManager {
     pub fn add_network(&mut self, config: &OtgNetworkConfig) -> Result<NetworkFunction> {
         let func = NetworkFunction::new(self.network_instance, config)?;
         let func_clone = func.clone();
-        self.add_function(Box::new(func))?;
+        if config.driver_mode == OtgNetworkDriverMode::Rndis {
+            // ConfigFS assigns interface numbers in link order. Windows RNDIS
+            // can report Code 10 when the function is not the first interface.
+            self.functions.insert(0, Box::new(func));
+        } else {
+            self.add_function(Box::new(func))?;
+        }
         self.network_instance += 1;
         Ok(func_clone)
     }
@@ -221,11 +227,20 @@ impl OtgGadgetManager {
     }
 
     pub fn bind(&mut self, udc: &str) -> Result<()> {
+        self.bind_with(udc, |_| {})
+    }
+
+    pub(super) fn bind_with(
+        &mut self,
+        udc: &str,
+        after_bind: impl FnOnce(&std::path::Path),
+    ) -> Result<()> {
         self.recreate_config_links()?;
 
         debug!("Binding gadget to UDC: {}", udc);
         write_file(&self.gadget_path.join("UDC"), &udc)?;
         self.bound_udc = Some(udc.to_string());
+        after_bind(&self.gadget_path);
         std::thread::sleep(std::time::Duration::from_millis(REBIND_DELAY_MS));
 
         Ok(())
@@ -300,9 +315,20 @@ impl OtgGadgetManager {
             &self.gadget_path.join("idVendor"),
             &format!("0x{:04x}", self.descriptor.vendor_id),
         )?;
+        // Windows caches Microsoft OS descriptor availability by VID, PID and
+        // device version. Distinct network modes need distinct cache entries.
+        let pid_offset = self
+            .functions
+            .iter()
+            .map(|f| f.product_id_offset())
+            .max()
+            .unwrap_or(0);
         write_file(
             &self.gadget_path.join("idProduct"),
-            &format!("0x{:04x}", self.descriptor.product_id),
+            &format!(
+                "0x{:04x}",
+                self.descriptor.product_id.wrapping_add(pid_offset)
+            ),
         )?;
         write_file(
             &self.gadget_path.join("bcdDevice"),
@@ -510,6 +536,23 @@ mod tests {
                 ["uac1.usb0", "hid.usb0", "mass_storage.usb0"]
             );
         }
+    }
+
+    #[test]
+    fn rndis_precedes_other_functions_in_registration_order() {
+        let mut manager = OtgGadgetManager::new();
+        manager.add_uac(48000, 2).unwrap();
+        manager.add_keyboard(false).unwrap();
+        manager.add_network(&OtgNetworkConfig::default()).unwrap();
+        manager
+            .add_network(&OtgNetworkConfig {
+                driver_mode: OtgNetworkDriverMode::Rndis,
+                ..OtgNetworkConfig::default()
+            })
+            .unwrap();
+
+        let names: Vec<_> = manager.functions.iter().map(|func| func.name()).collect();
+        assert_eq!(names, ["rndis.usb1", "uac1.usb0", "hid.usb0", "ncm.usb0"]);
     }
 
     #[test]

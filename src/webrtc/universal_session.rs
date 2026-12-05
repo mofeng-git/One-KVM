@@ -12,6 +12,7 @@ use webrtc::api::APIBuilder;
 use webrtc::data_channel::data_channel_message::DataChannelMessage;
 use webrtc::data_channel::RTCDataChannel;
 use webrtc::ice::mdns::MulticastDnsMode;
+use webrtc::ice::udp_network::UDPNetwork;
 use webrtc::ice_transport::ice_candidate::RTCIceCandidate;
 use webrtc::ice_transport::ice_connection_state::RTCIceConnectionState;
 use webrtc::ice_transport::ice_server::RTCIceServer;
@@ -27,7 +28,7 @@ use webrtc::rtp_transceiver::rtp_codec::{
 };
 use webrtc::rtp_transceiver::RTCPFeedback;
 
-use super::config::WebRtcConfig;
+use super::config::{parse_udp_port_range, WebRtcConfig};
 use super::mdns::{default_mdns_host_name, mdns_mode};
 use super::rtp::OpusAudioTrack;
 use super::signaling::{ConnectionState, IceCandidate, SdpAnswer, SdpOffer};
@@ -103,6 +104,8 @@ fn encoder_type_to_video_codec(encoder_type: VideoEncoderType) -> VideoCodec {
 }
 
 pub struct UniversalSession {
+    pub(crate) auth_session_id: String,
+    pub(crate) auth_session: Option<crate::auth::Session>,
     pub session_id: String,
     codec: VideoEncoderType,
     pc: Arc<RTCPeerConnection>,
@@ -233,6 +236,11 @@ impl UniversalSession {
 
         let mut setting_engine = SettingEngine::default();
         setting_engine.set_ip_filter(Box::new(is_allowed_ice_ip));
+        if let Some(range) =
+            parse_udp_port_range(config.webrtc.udp_port_range.as_deref().unwrap_or_default())?
+        {
+            setting_engine.set_udp_network(UDPNetwork::Ephemeral(range));
+        }
         let mode = mdns_mode();
         setting_engine.set_ice_multicast_dns_mode(mode);
         if mode == MulticastDnsMode::QueryAndGather {
@@ -337,6 +345,8 @@ impl UniversalSession {
         let (state_tx, state_rx) = watch::channel(ConnectionState::New);
 
         let session = Self {
+            auth_session_id: String::new(),
+            auth_session: None,
             session_id,
             codec: config.codec,
             pc,
@@ -466,12 +476,14 @@ impl UniversalSession {
 
     pub fn set_hid_controller(&mut self, hid: Arc<HidController>) {
         let hid_clone = hid.clone();
+        let auth = self.auth_session.clone();
         let data_channel = self.data_channel.clone();
 
         self.pc
             .on_data_channel(Box::new(move |dc: Arc<RTCDataChannel>| {
                 let data_channel = data_channel.clone();
                 let hid = hid_clone.clone();
+                let auth = auth.clone();
 
                 Box::pin(async move {
                     info!("Data channel with HID support: {}", dc.label());
@@ -492,11 +504,15 @@ impl UniversalSession {
                     let failed_channel = Arc::downgrade(&dc);
                     dc.on_message(Box::new(move |msg: DataChannelMessage| {
                         let hid = hid.clone();
+                        let auth = auth.clone();
                         let input = input.clone();
                         let failed_channel = failed_channel.clone();
                         // webrtc 0.17.2 awaits this future before reading the next
                         // message. Preserve order into the controller's FIFO.
                         Box::pin(async move {
+                            if auth.as_ref().is_some_and(|session| session.is_expired()) {
+                                return;
+                            }
                             if let Some(event) = parse_hid_message(&msg.data) {
                                 if let Err(error) = input.dispatch(hid.as_ref(), event).await {
                                     warn!("HID data channel admission failed: {}", error);

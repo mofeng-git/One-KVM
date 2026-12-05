@@ -118,7 +118,7 @@ while [[ $# -gt 0 ]]; do
             echo "  # Build for current platform and load locally"
             echo "  $0 --platform linux/arm64 --load"
             echo ""
-            echo "  # Build full image (includes GOSTC + EasyFrp + EasyTier + frpc)"
+            echo "  # Build full image (includes the GOSTC plugin package)"
             echo "  $0 --variant full --platform linux/arm64 --load"
             echo ""
             echo "  # Build and push single platform"
@@ -220,12 +220,6 @@ download_tools() {
         dl "$TTYD_URL" "$staging/ttyd"
         chmod +x "$staging/ttyd"
     fi
-
-    if [ "$INCLUDE_THIRD_PARTY" = true ]; then
-        python3 "$PROJECT_ROOT/build/download-remote-tools.py" \
-            --platform "$platform" --output "$staging"
-
-    fi
 }
 
 # Build and package for a single platform
@@ -271,28 +265,16 @@ build_for_platform() {
     # Copy init script
     cp "$PROJECT_ROOT/build/init.sh" "$staging/init.sh"
 
-    # Copy ventoy resources (decompress xz files if needed)
+    # Ship uncompressed Ventoy images; no decompressor is needed at runtime.
     local ventoy_src="$PROJECT_ROOT/libs/ventoy-img-rs/resources"
-    if [ -d "$ventoy_src" ]; then
-        echo_info "Copying Ventoy resources..."
-        # Copy boot.img directly
-        if [ -f "$ventoy_src/boot.img" ]; then
-            cp "$ventoy_src/boot.img" "$staging/ventoy/"
-        fi
-        # Decompress xz files
-        if [ -f "$ventoy_src/core.img.xz" ]; then
-            xz -dk "$ventoy_src/core.img.xz" -c > "$staging/ventoy/core.img"
-        fi
-        if [ -f "$ventoy_src/ventoy.disk.img.xz" ]; then
-            xz -dk "$ventoy_src/ventoy.disk.img.xz" -c > "$staging/ventoy/ventoy.disk.img"
-        fi
-    else
-        echo_warn "Ventoy resources not found at $ventoy_src"
-    fi
+    cp "$ventoy_src/"*.img "$staging/ventoy/"
 
     # Copy Dockerfile
     local dockerfile="$PROJECT_ROOT/build/Dockerfile.runtime"
     if [ "$INCLUDE_THIRD_PARTY" = true ]; then
+        CARGO_TARGET_DIR="$PROJECT_ROOT/target" ONE_KVM_PLUGIN_CARGO=cross \
+            bash "$PROJECT_ROOT/build/package-plugins.sh" "$target" gostc
+        cp "$PROJECT_ROOT/target/plugins/one-kvm-gostc-$target.onepkg" "$staging/gostc.onepkg"
         dockerfile="$PROJECT_ROOT/build/Dockerfile.runtime-full"
     fi
     cp "$dockerfile" "$staging/Dockerfile"

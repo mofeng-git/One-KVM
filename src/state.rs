@@ -14,12 +14,13 @@ use crate::events::{
 };
 use crate::extensions::{ExtensionId, ExtensionManager};
 use crate::hid::HidController;
+#[cfg(feature = "mcp")]
 use crate::mcp::{McpHardware, McpService};
 #[cfg(unix)]
 use crate::msd::MsdController;
 #[cfg(unix)]
 use crate::otg::OtgService;
-use crate::runtime::{RemoteAccessCoordinator, UsbCoordinator};
+use crate::runtime::{UsbCoordinator};
 use crate::update::UpdateService;
 use crate::video::VideoStreamManager;
 use crate::watchdog::WatchdogController;
@@ -32,9 +33,6 @@ pub struct ConfigApplyLocks {
     pub otg: Arc<Mutex<()>>,
     pub audio: Arc<Mutex<()>>,
     pub atx: Arc<Mutex<()>>,
-    pub rustdesk: Arc<Mutex<()>>,
-    pub vnc: Arc<Mutex<()>>,
-    pub rtsp: Arc<Mutex<()>>,
     pub watchdog: Arc<Mutex<()>>,
 }
 
@@ -52,9 +50,6 @@ impl ConfigApplyLocks {
             otg: Arc::new(Mutex::new(())),
             audio: Arc::new(Mutex::new(())),
             atx: Arc::new(Mutex::new(())),
-            rustdesk: Arc::new(Mutex::new(())),
-            vnc: Arc::new(Mutex::new(())),
-            rtsp: Arc::new(Mutex::new(())),
             watchdog: Arc::new(Mutex::new(())),
         }
     }
@@ -65,6 +60,7 @@ pub struct AppState {
     pub db: DatabasePool,
     pub config: ConfigStore,
     pub sessions: SessionStore,
+    pub redfish_sessions: SessionStore,
     pub users: UserStore,
     pub two_factor: TwoFactorService,
     #[cfg(unix)]
@@ -72,6 +68,7 @@ pub struct AppState {
     pub stream_manager: Arc<VideoStreamManager>,
     pub webrtc: Arc<WebRtcStreamer>,
     pub hid: Arc<HidController>,
+    #[cfg(feature = "mcp")]
     pub mcp: Arc<McpService>,
     #[cfg(unix)]
     pub msd: Arc<RwLock<Option<MsdController>>>,
@@ -80,7 +77,7 @@ pub struct AppState {
     #[cfg(unix)]
     pub uac_playback: Arc<RwLock<Option<crate::audio::uac::UacPlayback>>>,
     pub usb: Arc<UsbCoordinator>,
-    pub remote_access: Arc<RemoteAccessCoordinator>,
+    pub plugins: Arc<crate::plugins::PluginManager>,
     pub extensions: Arc<ExtensionManager>,
     pub events: Arc<EventBus>,
     device_info_tx: watch::Sender<Option<SystemEvent>>,
@@ -114,13 +111,8 @@ impl AppState {
         data_dir: std::path::PathBuf,
     ) -> Arc<Self> {
         let (device_info_tx, _device_info_rx) = watch::channel(None);
+        let plugins = Arc::new(crate::plugins::PluginManager::new(data_dir.join("plugins")));
 
-        let remote_access = RemoteAccessCoordinator::new(
-            config.clone(),
-            stream_manager.clone(),
-            hid.clone(),
-            audio.clone(),
-        );
         #[cfg(unix)]
         let msd = Arc::new(RwLock::new(msd));
         #[cfg(unix)]
@@ -139,6 +131,7 @@ impl AppState {
 
         let atx = Arc::new(RwLock::new(atx));
         let config_apply_locks = ConfigApplyLocks::new();
+        #[cfg(feature = "mcp")]
         let hardware = McpHardware {
             config: config.clone(),
             atx: atx.clone(),
@@ -148,13 +141,16 @@ impl AppState {
             #[cfg(unix)]
             otg_lock: config_apply_locks.otg.clone(),
         };
+        #[cfg(feature = "mcp")]
         let mcp = McpService::new(
             config.clone(),
             hid.clone(),
             stream_manager.clone(),
             hardware,
         );
+        let redfish_sessions = SessionStore::new(config.get().auth.session_timeout_secs as i64);
         Arc::new(Self {
+            redfish_sessions,
             db,
             config,
             sessions,
@@ -165,13 +161,14 @@ impl AppState {
             stream_manager,
             webrtc,
             hid,
+            #[cfg(feature = "mcp")]
             mcp,
             #[cfg(unix)]
             msd,
             atx,
             audio,
             usb,
-            remote_access,
+            plugins,
             extensions,
             events,
             device_info_tx,

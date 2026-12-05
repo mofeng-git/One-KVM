@@ -1,6 +1,7 @@
 import { request, uploadRequest, ApiError } from './request'
 import type {
   CanonicalKey,
+  OtgSelfCheckResponse,
   Ch9329DescriptorState,
 } from '@/types/generated'
 import { useHidWebSocket, type HidKeyboardEvent, type HidMouseEvent } from '@/composables/useHidWebSocket'
@@ -123,6 +124,7 @@ export interface FeatureCapability {
 }
 
 export interface PlatformCapabilities {
+  compiled_features: string[]
   mode: 'linux' | 'windows'
   mode_label: string
   video_capture: FeatureCapability
@@ -132,8 +134,6 @@ export interface PlatformCapabilities {
   msd: FeatureCapability
   otg: FeatureCapability
   audio: FeatureCapability
-  rustdesk: FeatureCapability
-  vnc: FeatureCapability
   diagnostics: FeatureCapability
   extensions: FeatureCapability
   service_installation: FeatureCapability
@@ -152,8 +152,6 @@ export const systemApi = {
         msd: { available: boolean; backend?: string; reason?: string }
         atx: { available: boolean; backend?: string; reason?: string }
         audio: { available: boolean; backend?: string; reason?: string }
-        rustdesk: { available: boolean; backend?: string; reason?: string }
-        vnc: { available: boolean; backend?: string; reason?: string }
       }
       disk_space?: {
         total: number
@@ -188,7 +186,6 @@ export const systemApi = {
     encoder_backend?: string
     audio_device?: string
     ttyd_enabled?: boolean
-    rustdesk_enabled?: boolean
   }) =>
     request<{ success: boolean; message?: string }>('/setup/init', {
       method: 'POST',
@@ -234,6 +231,7 @@ export interface UpdateStatusResponse {
 }
 
 export const updateApi = {
+  cancel: () => request<{ success: boolean }>('/update/cancel', { method: 'POST' }),
   overview: (channel: UpdateChannel = 'stable') =>
     request<UpdateOverviewResponse>(
       `/update/overview?channel=${encodeURIComponent(channel)}`,
@@ -278,11 +276,7 @@ export interface StreamConstraintsResponse {
   allowed_codecs: string[]
   locked_codec: string | null
   disallow_mjpeg: boolean
-  sources: {
-    rustdesk: boolean
-    rtsp: boolean
-    vnc: boolean
-  }
+  sources: string[]
   reason: string
   current_mode: string
 }
@@ -410,13 +404,11 @@ export const webrtcApi = {
 }
 
 const hidWs = useHidWebSocket()
-let hidWsInitialized = false
+let hidWsInitialization: Promise<boolean> | null = null
 
-async function ensureHidConnection() {
-  if (!hidWsInitialized) {
-    hidWsInitialized = true
-    await hidWs.connect()
-  }
+function ensureHidConnection() {
+  hidWsInitialization ??= hidWs.connect()
+  return hidWsInitialization
 }
 
 function mapButton(button?: 'left' | 'right' | 'middle'): number | undefined {
@@ -449,27 +441,7 @@ export const hidApi = {
       error_code: string | null
     }>('/hid/status'),
 
-  otgSelfCheck: () =>
-    request<{
-      overall_ok: boolean
-      error_count: number
-      warning_count: number
-      hid_backend: string
-      selected_udc: string | null
-      bound_udc: string | null
-      udc_state: string | null
-      udc_speed: string | null
-      available_udcs: string[]
-      other_gadgets: string[]
-      checks: Array<{
-        id: string
-        ok: boolean
-        level: 'info' | 'warn' | 'error'
-        message: string
-        hint?: string
-        path?: string
-      }>
-    }>('/hid/otg/self-check'),
+  otgSelfCheck: () => request<OtgSelfCheckResponse>('/hid/otg/self-check'),
 
   keyboard: async (type: 'down' | 'up', key: CanonicalKey, modifier?: number) => {
     await ensureHidConnection()
@@ -761,7 +733,6 @@ export interface DeviceList {
   udc: Array<{ name: string }>
   extensions: {
     ttyd_available: boolean
-    rustdesk_available: boolean
   }
 }
 
@@ -826,24 +797,10 @@ export {
   audioConfigApi,
   extensionsApi,
   redfishConfigApi,
-  rustdeskConfigApi,
-  rtspConfigApi,
-  vncConfigApi,
   webConfigApi,
   watchdogConfigApi,
-  type RustDeskConfigResponse,
-  type RustDeskStatusResponse,
-  type RustDeskConfigUpdate,
-  type RustDeskPasswordResponse,
-  type RtspConfigResponse,
   type RedfishConfigResponse,
   type RedfishConfigUpdate,
-  type RtspConfigUpdate,
-  type RtspStatusResponse,
-  type VncConfigResponse,
-  type VncConfigUpdate,
-  type VncEncoding,
-  type VncStatusResponse,
   type WebConfig,
   type WebConfigUpdate,
 } from './config'

@@ -91,6 +91,12 @@ fn open_capture_device(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+#[cfg(feature = "rkmpp")]
+fn reuse_uvc_dma_imports() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("ONE_KVM_DMABUF_REUSE").as_deref() != Ok("0"))
+}
+
 impl CaptureStream {
     /// UVC: uses `resolution`. CSI bridges: DV-probe first; may return `CaptureNoSignal`.
     pub fn open(
@@ -421,6 +427,40 @@ impl CaptureStream {
         self.format
     }
 
+    #[cfg(feature = "rkmpp")]
+    pub(crate) fn dma_color(&self) -> Option<hwcodec::rkmpp_dmabuf::DmaV4l2Color> {
+        use hwcodec::rkmpp_dmabuf::DmaV4l2Color;
+
+        if self.format.is_compressed() {
+            return None;
+        }
+        let raw = ioctl::g_fmt::<v4l2r::bindings::v4l2_format>(&self.fd, self.queue).ok()?;
+        // The queue determines which member of fmt is initialized by G_FMT.
+        unsafe {
+            match self.queue {
+                QueueType::VideoCapture => {
+                    let pix = raw.fmt.pix;
+                    Some(DmaV4l2Color {
+                        colorspace: pix.colorspace,
+                        ycbcr_encoding: pix.__bindgen_anon_1.ycbcr_enc,
+                        quantization: pix.quantization,
+                        transfer: pix.xfer_func,
+                    })
+                }
+                QueueType::VideoCaptureMplane => {
+                    let pix = raw.fmt.pix_mp;
+                    Some(DmaV4l2Color {
+                        colorspace: pix.colorspace,
+                        ycbcr_encoding: u32::from(pix.__bindgen_anon_1.ycbcr_enc),
+                        quantization: u32::from(pix.quantization),
+                        transfer: u32::from(pix.xfer_func),
+                    })
+                }
+                _ => None,
+            }
+        }
+    }
+
     pub fn source_fps(&self) -> Option<f64> {
         self.source_fps
     }
@@ -529,11 +569,15 @@ impl CaptureStream {
                 "Unsupported RKMPP DMA capture layout",
             ));
         }
+        let mut flags = ioctl::ExpbufFlags::CLOEXEC;
+        if self.native_hdmirx_state.is_none() && reuse_uvc_dma_imports() {
+            flags |= ioctl::ExpbufFlags::RDWR;
+        }
         self.mappings
             .iter()
             .enumerate()
             .map(|(index, planes)| {
-                let fd = ioctl::expbuf(&self.fd, self.queue, index, 0, ioctl::ExpbufFlags::CLOEXEC)
+                let fd = ioctl::expbuf(&self.fd, self.queue, index, 0, flags)
                     .map_err(|error| io::Error::other(error.to_string()))?;
                 Ok((fd, planes[0].len()))
             })
@@ -607,7 +651,9 @@ impl CaptureStream {
         // cache DMA attachments without usable per-frame CPU-access sync hooks.
         // A fresh export object forces a fresh device mapping of this completed
         // frame. Reuse the actual capture allocation, not a stale attachment.
-        let fresh_fd = if !native_hdmi {
+        // Reuse the MPP imports from export_dmabufs() by default. Set
+        // ONE_KVM_DMABUF_REUSE=0 to refresh attachments on older BSPs.
+        let fresh_fd = if !native_hdmi && !reuse_uvc_dma_imports() {
             Some(
                 ioctl::expbuf(
                     &self.fd,

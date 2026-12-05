@@ -4,6 +4,12 @@ import '@/styles/settings.css'
 import CardTitle from '@/components/SettingsCardTitle.vue'
 import SidebarMenuButton from '@/components/SettingsSidebarButton.vue'
 import AboutSystemCards from '@/components/AboutSystemCards.vue'
+import UpdateSettingsCard from '@/components/UpdateSettingsCard.vue'
+import AccountSettings from '@/components/AccountSettings.vue'
+import WatchdogControl from '@/components/WatchdogControl.vue'
+import UsbDevicesCard from '@/components/UsbDevicesCard.vue'
+import DeviceDiagnosticsSettings from '@/components/DeviceDiagnosticsSettings.vue'
+import VideoSettings from '@/components/VideoSettings.vue'
 import SystemDeviceControls from '@/components/SystemDeviceControls.vue'
 
 import McpSettingsCard from '@/components/McpSettingsCard.vue'
@@ -13,31 +19,18 @@ import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ApiError } from '@/api/request'
 import { useSystemStore } from '@/stores/system'
 import { useConfigStore } from '@/stores/config'
-import { useAuthStore } from '@/stores/auth'
 import {
-  authApi,
   configApi,
   otgNetworkApi,
   uacApi,
   hidApi,
-  streamApi,
   atxConfigApi,
   extensionsApi,
   redfishConfigApi,
   systemApi,
-  updateApi,
-  usbApi,
-  watchdogConfigApi,
-  type EncoderBackendInfo,
-  type AuthConfig,
   type WebConfig,
-  type UpdateOverviewResponse,
-  type UpdateStatusResponse,
-  type UpdateChannel,
-  type VideoEncoderSelfCheckResponse,
   type DeviceList,
 } from '@/api'
 import type {
@@ -53,32 +46,25 @@ import type {
   Ch9329DescriptorState,
   NetworkInterfaceInfo,
   OtgNetworkStatus,
-  WatchdogConfigResponse,
 } from '@/types/generated'
-import { EasytierConfigMode, FrpProxyType, FrpcConfigMode } from '@/types/generated'
-import { toConfigFps } from '@/lib/fps'
 import { useClipboard } from '@/composables/useClipboard'
-import { useRemoteAccessSettings } from '@/composables/settings/useRemoteAccessSettings'
+import PluginManagement from '@/components/PluginManagement.vue'
+import PluginCard from '@/components/PluginCard.vue'
+import { usePluginPolling } from '@/composables/usePluginPolling'
+import { pluginMenuId, pluginMenuLabel, pluginSettingsSection } from '@/lib/pluginNavigation'
 import { formatHostForUrl } from '@/lib/url'
 import { useFeatureVisibility } from '@/composables/useFeatureVisibility'
 import { useTheme } from '@/composables/useTheme'
 import { useConsoleLayout, type ConsoleLayout } from '@/composables/useConsoleLayout'
-import { useVideoDeviceConfiguration } from '@/composables/useVideoDeviceConfiguration'
-import { getVideoFormatState } from '@/lib/video-format-support'
-import { formatVideoDeviceLabel } from '@/lib/video-device-label'
 import AppLayout from '@/components/AppLayout.vue'
 import LanguageToggleButton from '@/components/LanguageToggleButton.vue'
 import TerminalDialog from '@/components/TerminalDialog.vue'
-import TotpSettingsCard from '@/components/TotpSettingsCard.vue'
-import VideoInputFields from '@/components/VideoInputFields.vue'
-import ExtensionConfigModeEditor from '@/components/ExtensionConfigModeEditor.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
-import { Badge } from '@/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -86,17 +72,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from '@/components/ui/empty'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   Sidebar,
@@ -120,24 +96,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
   ArrowLeft,
+  FolderOpen,
+  Puzzle,
   Monitor,
   Keyboard,
   Info,
   Sun,
   Moon,
-  Eye,
-  EyeOff,
   Save,
   Check,
   Power,
@@ -165,12 +131,11 @@ import {
   GalleryHorizontalEnd,
 } from 'lucide-vue-next'
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const systemStore = useSystemStore()
 const configStore = useConfigStore()
-const authStore = useAuthStore()
 const featureVisibility = useFeatureVisibility()
 const { theme, setTheme } = useTheme()
 const { consoleLayout, setConsoleLayout } = useConsoleLayout()
@@ -187,8 +152,6 @@ const EMPTY_SELECT_VALUE = '__one-kvm-empty-select-value__'
 const isWindows = computed(() => systemStore.platform?.mode === 'windows')
 const otgSupported = computed(() => systemStore.platform?.otg.available === true)
 const msdSupported = computed(() => systemStore.platform?.msd.available === true)
-const usbResetSupported = computed(() => systemStore.platform?.mode === 'linux')
-const onlineUpgradeSupported = computed(() => systemStore.platform?.mode === 'linux')
 
 const activeSection = ref<SettingsSectionId>('appearance')
 const loading = ref(false)
@@ -206,10 +169,35 @@ const SETTINGS_SECTION_IDS = [
   'third-party-access',
   'mcp',
   'ext-remote-access',
+  'plugin-management',
   'about',
 ] as const
-type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number]
+type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number] | `plugin-menu-${string}`
 const SETTINGS_SECTION_ID_SET = new Set<string>(SETTINGS_SECTION_IDS)
+
+const pluginStore = usePluginPolling()
+const pluginSections = computed(() => {
+  const sections = new Map<string, { menuId: string; plugins: typeof pluginStore.installed }>()
+  for (const plugin of pluginStore.installed) {
+    const menuId = pluginMenuId(plugin)
+    const section = pluginSettingsSection(menuId)
+    if (!section) continue
+    const existing = sections.get(section)
+    if (existing) existing.plugins.push(plugin)
+    else sections.set(section, { menuId, plugins: [plugin] })
+  }
+  return sections
+})
+const activePlugins = computed(() => pluginSections.value.get(activeSection.value)?.plugins ?? [])
+const customPluginItems = computed(() => Array.from(pluginSections.value)
+  .filter(([section]) => section.startsWith('plugin-menu-'))
+  .map(([id, { menuId }]) => ({
+    id,
+    label: pluginMenuLabel(pluginStore.installed, menuId, locale.value, t),
+    icon: FolderOpen,
+  })))
+
+function hasFeature(name: string) { return systemStore.platform?.compiled_features?.includes(name) === true }
 
 const navGroups = computed(() => [
   {
@@ -245,9 +233,18 @@ const navGroups = computed(() => [
         icon: ScreenShare,
       },
       { id: 'ext-remote-access', label: t('extensions.remoteAccess.title'), icon: ExternalLink },
+      ...customPluginItems.value,
+      { id: 'plugin-management', label: t('plugins.title'), icon: Puzzle },
     ],
   },
-])
+].map(group => ({ ...group, items: group.items.filter(item => {
+  if (pluginSections.value.has(item.id)) return true
+  if (item.id === 'mcp') return hasFeature('mcp')
+  if (item.id === 'ext-ttyd') return hasFeature('terminal')
+  if (item.id === 'third-party-access') return hasFeature('redfish')
+  if (item.id === 'ext-remote-access') return false
+  return true
+}) })).filter(group => group.items.length > 0))
 
 const sectionMeta = computed(() => {
   const fallback = { icon: Info, title: t('settings.title'), description: '' }
@@ -280,7 +277,7 @@ function sectionSubtitleKey(id: string): string {
 }
 
 function isSettingsSectionId(value: string): value is SettingsSectionId {
-  return SETTINGS_SECTION_ID_SET.has(value)
+  return SETTINGS_SECTION_ID_SET.has(value) || /^plugin-menu-[a-z][a-z0-9_-]{0,63}$/.test(value)
 }
 
 function selectSection(id: string) {
@@ -294,17 +291,16 @@ function selectSection(id: string) {
 function normalizeSettingsSection(value: unknown): SettingsSectionId | null {
   if (typeof value !== 'string') return null
   if (value === 'access-control') return 'account'
-  if (value === 'ext-frpc') return 'ext-remote-access'
   if (value === 'redfish') return 'third-party-access'
   if (value === 'msd') return 'hid'
-  if (value === 'ext-rustdesk' || value === 'ext-vnc' || value === 'ext-rtsp')
-    return 'third-party-access'
   return isSettingsSectionId(value) ? value : null
 }
 
 function ensureVisibleSection() {
-  if (!SETTINGS_SECTION_ID_SET.has(activeSection.value)) {
-    activeSection.value = 'appearance'
+  if (pluginStore.loaded
+      && (activeSection.value === 'ext-remote-access' || activeSection.value.startsWith('plugin-menu-'))
+      && !pluginSections.value.has(activeSection.value)) {
+    selectSection('plugin-management')
   }
 }
 
@@ -313,132 +309,35 @@ async function loadSectionData(section: SettingsSectionId) {
     case 'appearance':
       return
     case 'account':
-      await loadAuthConfig()
       return
     case 'network':
       await loadWebServerConfig()
       return
     case 'video':
-      await Promise.all([loadConfig(), loadDeviceConfig(), loadBackends()])
       return
     case 'hid':
-      await Promise.all([loadConfig(), loadHidDeviceOptions()])
+      await Promise.all([loadHidConfig(), loadHidDeviceOptions()])
       return
     case 'atx':
-      await Promise.all([loadConfig(), loadAtxConfig(), loadAtxDevices()])
+      await Promise.all([loadHidConfig(), loadAtxConfig(), loadAtxDevices()])
       return
     case 'environment':
       return
     case 'other':
-      await Promise.all([loadWatchdogConfig(), fetchUsbDevices()])
       return
     case 'ext-ttyd':
-    case 'ext-remote-access':
       await loadExtensions()
       return
     case 'third-party-access':
       await Promise.all([
         loadWebServerConfig(),
-        loadRedfishConfig(),
-        loadRustdeskConfig(),
-        loadRustdeskPassword(),
-        loadRtspConfig(),
-        loadVncConfig(),
+        hasFeature('redfish') ? loadRedfishConfig() : Promise.resolve(),
       ])
       return
+    case 'ext-remote-access':
+    case 'plugin-management':
     case 'about':
-      await Promise.all([loadUpdateOverview(), refreshUpdateStatus()])
       return
-  }
-}
-
-const usernameInput = ref('')
-const usernamePassword = ref('')
-const usernameSaving = ref(false)
-const usernameSaved = ref(false)
-const usernameError = ref('')
-const currentPassword = ref('')
-const newPassword = ref('')
-const confirmPassword = ref('')
-const passwordSaving = ref(false)
-const passwordSaved = ref(false)
-const passwordError = ref('')
-const showPasswords = ref(false)
-const authConfig = ref<AuthConfig>({
-  session_timeout_secs: 3600 * 24,
-  single_user_allow_multiple_sessions: false,
-})
-const authConfigLoading = ref(false)
-
-const watchdogStatus = ref<WatchdogConfigResponse | null>(null)
-const watchdogLoading = ref(false)
-const watchdogError = ref('')
-
-const watchdogStatusKey = computed(() => {
-  const status = watchdogStatus.value
-  if (!status) return 'closed'
-  if (!status.supported) return status.enabled ? 'error' : 'unsupported'
-  if (status.running) return 'running'
-  if (status.enabled) return 'error'
-  return 'closed'
-})
-
-const watchdogDisplayReason = computed(() => {
-  const reason = watchdogStatus.value?.reason
-  if (!reason) return ''
-  if (reason.includes('No hardware watchdog device found'))
-    return t('settings.watchdog.unsupportedReason')
-  if (reason.includes('discover')) return t('settings.watchdog.discoveryFailed')
-  if (reason.includes('open a hardware watchdog')) return t('settings.watchdog.openFailed')
-  if (reason.includes('keepalive')) return t('settings.watchdog.feedFailed')
-  if (reason.includes('safely disabled') || reason.includes('nowayout'))
-    return t('settings.watchdog.disableFailed')
-  return t('settings.watchdog.abnormalReason')
-})
-
-function watchdogRequestError(error: unknown, action: 'enable' | 'disable'): string {
-  const message = error instanceof Error ? error.message : ''
-  if (message.includes('No hardware watchdog device found'))
-    return t('settings.watchdog.unsupportedReason')
-  if (message.includes('cannot be safely disabled') || message.includes('nowayout')) {
-    return t('settings.watchdog.disableFailed')
-  }
-  return t(
-    action === 'enable' ? 'settings.watchdog.enableFailed' : 'settings.watchdog.toggleFailed',
-  )
-}
-
-const watchdogDraft = ref(false)
-
-async function loadWatchdogConfig() {
-  watchdogLoading.value = true
-  watchdogError.value = ''
-  try {
-    watchdogStatus.value = await watchdogConfigApi.get()
-    watchdogDraft.value = watchdogStatus.value.enabled
-  } catch (error) {
-    watchdogError.value = error instanceof Error ? error.message : t('settings.watchdog.loadFailed')
-  } finally {
-    watchdogLoading.value = false
-  }
-}
-
-async function updateWatchdog(enabled: boolean) {
-  if (!watchdogStatus.value || watchdogLoading.value) return
-  watchdogLoading.value = true
-  watchdogError.value = ''
-  try {
-    watchdogStatus.value = await watchdogConfigApi.update({ enabled })
-    watchdogDraft.value = watchdogStatus.value.enabled
-  } catch (error) {
-    watchdogError.value = watchdogRequestError(error, enabled ? 'enable' : 'disable')
-    try {
-      watchdogStatus.value = await watchdogConfigApi.get()
-    } catch {
-      // Preserve the last confirmed state when status refresh also fails.
-    }
-  } finally {
-    watchdogLoading.value = false
   }
 }
 
@@ -446,167 +345,18 @@ const extensions = ref<ExtensionsStatus | null>(null)
 const extensionsLoading = ref(false)
 const extensionLogs = ref<Record<string, string[]>>({
   ttyd: [],
-  gostc: [],
-  easyfrp: [],
-  easytier: [],
-  frpc: [],
 })
 const showLogs = ref<Record<string, boolean>>({
   ttyd: false,
-  gostc: false,
-  easyfrp: false,
-  easytier: false,
-  frpc: false,
 })
 
 const showTerminalDialog = ref(false)
 
 const extConfig = ref({
   ttyd: { enabled: false, shell: '/bin/bash' },
-  gostc: { enabled: false, addr: '', key: '', tls: true },
-  easyfrp: { enabled: false, control_urls: [] as string[] },
-  easytier: {
-    enabled: false,
-    config_mode: EasytierConfigMode.Quick,
-    network_name: '',
-    network_secret: '',
-    peer_urls: [] as string[],
-    virtual_ip: '',
-    custom_toml: '',
-  },
-  frpc: {
-    enabled: false,
-    config_mode: FrpcConfigMode.Quick,
-    proxy_name: '',
-    proxy_type: FrpProxyType.Tcp,
-    server_addr: '',
-    server_port: 7000,
-    token: '',
-    local_ip: '127.0.0.1',
-    local_port: 22,
-    remote_port: undefined as number | undefined,
-    custom_domain: '',
-    secret_key: '',
-    tls: true,
-    custom_toml: '',
-  },
-})
-
-const gostcValidationMessage = computed(() => {
-  if (!extConfig.value.gostc.addr.trim()) return t('extensions.gostc.addrRequired')
-  if (!extConfig.value.gostc.key) return t('extensions.gostc.keyRequired')
-  return ''
-})
-
-const easyfrpUrlsText = computed({
-  get: () => extConfig.value.easyfrp.control_urls.join('\n'),
-  set: (value: string) => {
-    extConfig.value.easyfrp.control_urls = value
-      .split(/\r?\n/)
-      .map((url) => url.trim())
-      .filter(Boolean)
-  },
-})
-
-const easyfrpValidationMessage = computed(() => {
-  const urls = extConfig.value.easyfrp.control_urls
-  if (urls.length === 0) return t('extensions.easyfrp.urlsRequired')
-  for (const value of urls) {
-    try {
-      const url = new URL(value)
-      if (
-        /\s/.test(value) ||
-        !['ws:', 'wss:', 'http:', 'https:', 'txt:'].includes(url.protocol) ||
-        !url.hostname ||
-        !url.pathname.replace(/\//g, '') ||
-        url.username ||
-        url.password ||
-        url.hash
-      ) {
-        return t('extensions.easyfrp.urlsInvalid')
-      }
-    } catch {
-      return t('extensions.easyfrp.urlsInvalid')
-    }
-  }
-  return ''
-})
-
-const easytierValidationMessage = computed(() => {
-  if (extConfig.value.easytier.config_mode === EasytierConfigMode.Full) {
-    if (!extConfig.value.easytier.custom_toml?.trim())
-      return t('extensions.easytier.fullConfigRequired')
-    return ''
-  }
-  if (!extConfig.value.easytier.network_name?.trim())
-    return t('extensions.easytier.networkNameRequired')
-  return ''
-})
-
-const frpcRemotePortRequired = computed(() =>
-  ['tcp', 'udp'].includes(extConfig.value.frpc.proxy_type),
-)
-const showFrpcRemotePort = computed(() =>
-  ['tcp', 'udp', 'stcp', 'sudp', 'xtcp'].includes(extConfig.value.frpc.proxy_type),
-)
-const showFrpcCustomDomain = computed(() =>
-  ['http', 'https'].includes(extConfig.value.frpc.proxy_type),
-)
-const showFrpcSecretKey = computed(() =>
-  ['stcp', 'sudp', 'xtcp'].includes(extConfig.value.frpc.proxy_type),
-)
-const frpcQuickMode = computed(() => extConfig.value.frpc.config_mode === FrpcConfigMode.Quick)
-
-const frpcValidationMessage = computed(() => {
-  if (extConfig.value.frpc.config_mode === FrpcConfigMode.Full) {
-    if (!extConfig.value.frpc.custom_toml?.trim()) return t('extensions.frpc.fullConfigRequired')
-    return ''
-  }
-  if (!extConfig.value.frpc.proxy_name?.trim()) return t('extensions.frpc.proxyNameRequired')
-  if (!extConfig.value.frpc.server_addr?.trim()) return t('extensions.frpc.serverAddrRequired')
-  if (!extConfig.value.frpc.token) return t('extensions.frpc.tokenRequired')
-  if (!extConfig.value.frpc.local_ip?.trim()) return t('extensions.frpc.localIpRequired')
-  if (frpcRemotePortRequired.value && !extConfig.value.frpc.remote_port)
-    return t('extensions.frpc.remotePortRequired')
-  return ''
 })
 
 const { copy: clipboardCopy } = useClipboard()
-const {
-  rustdeskConfig,
-  rustdeskStatus,
-  rustdeskPassword,
-  rustdeskLoading,
-  rustdeskCopied,
-  rustdeskLocalConfig,
-  rustdeskValidationMessage,
-  rtspStatus,
-  rtspLoading,
-  rtspLocalConfig,
-  vncStatus,
-  vncLoading,
-  vncLocalConfig,
-  rtspStreamUrl,
-  vncStreamUrl,
-  serviceSaving,
-  loadRustdeskConfig,
-  loadRustdeskPassword,
-  saveRustdeskConfig,
-  regenerateRustdeskId,
-  regenerateRustdeskPassword,
-  startRustdesk,
-  stopRustdesk,
-  copyToClipboard,
-  loadRtspConfig,
-  saveRtspConfig,
-  startRtsp,
-  stopRtsp,
-  loadVncConfig,
-  saveVncConfig,
-  startVnc,
-  stopVnc,
-} = useRemoteAccessSettings({ loading, showValidationError })
-
 const webServerConfig = ref<WebConfig>({
   http_port: 8080,
   https_port: 8443,
@@ -622,6 +372,32 @@ const sslCertPem = ref('')
 const sslKeyPem = ref('')
 const certSaving = ref(false)
 const certClearing = ref(false)
+const savedCertificate = computed(() => webServerConfig.value.custom_cert_info)
+const certificateDateFormatter = computed(
+  () => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'long' }),
+)
+const certificateValidity = computed(() => {
+  const cert = savedCertificate.value
+  if (!cert) return
+
+  const now = Date.now()
+  const end = Date.parse(cert.not_after)
+  if (now >= end) return { label: t('settings.sslCertExpired'), warning: true }
+  if (now < Date.parse(cert.not_before)) {
+    return { label: t('settings.sslCertNotYetValid'), warning: true }
+  }
+
+  const days = Math.floor((end - now) / 86_400_000)
+  const label =
+    days === 0 ? t('settings.sslCertLessThanOneDay') : t('settings.sslCertDaysRemaining', days)
+  return { label, warning: false }
+})
+const certificateKeyStatus = computed(() => {
+  const matches = savedCertificate.value?.key_matches
+  if (matches === true) return t('settings.sslCertKeyMatch')
+  if (matches === false) return t('settings.sslCertKeyMismatch')
+  return t('settings.sslCertKeyUnavailable')
+})
 const showRestartDialog = ref(false)
 const restarting = ref(false)
 const autoRestarting = ref(false)
@@ -629,24 +405,6 @@ const autoRestartFailed = ref(false)
 // For HTTPS targets: can't poll (self-signed cert), show manual link instead
 const autoRestartManualUrl = ref<string | null>(null)
 const autoRestartCountdown = ref(0)
-const updateChannel = ref<UpdateChannel>('stable')
-const updateOverview = ref<UpdateOverviewResponse | null>(null)
-const updateStatus = ref<UpdateStatusResponse | null>(null)
-const updateLoading = ref(false)
-const updateSawRestarting = ref(false)
-const updateSawRequestFailure = ref(false)
-const updateAutoReloadTriggered = ref(false)
-const updateRunning = computed(() => {
-  const phase = updateStatus.value?.phase
-  return (
-    phase === 'checking' ||
-    phase === 'downloading' ||
-    phase === 'verifying' ||
-    phase === 'installing' ||
-    phase === 'restarting'
-  )
-})
-let updateStatusTimer: number | null = null
 type BindMode = 'all' | 'loopback' | 'custom'
 const bindMode = ref<BindMode>('all')
 const bindAllIpv6 = ref(false)
@@ -698,19 +456,13 @@ function openPreviewUrl() {
   window.open(previewAccessUrl.value, '_blank', 'noopener,noreferrer')
 }
 
-const devices = ref<Pick<DeviceList, 'video' | 'serial' | 'audio' | 'udc'>>({
-  video: [],
+const devices = ref<Pick<DeviceList, 'serial' | 'audio' | 'udc'>>({
   serial: [],
   audio: [],
   udc: [],
 })
 
 const config = ref({
-  video_device: '',
-  video_format: '',
-  video_width: 1920,
-  video_height: 1080,
-  video_fps: 30,
   hid_backend: 'ch9329',
   hid_serial_device: '',
   hid_serial_baudrate: 9600,
@@ -730,11 +482,6 @@ const config = ref({
   otg_network_enabled: false,
   otg_network_driver: 'ncm' as 'ncm' | 'ecm' | 'rndis',
   otg_network_interface: '',
-  encoder_backend: 'auto',
-  stun_server: '',
-  turn_server: '',
-  turn_username: '',
-  turn_password: '',
   uac_enabled: false,
 })
 
@@ -751,320 +498,6 @@ function syncOtgNetworkInterface() {
   if (!selectedInterfaceExists) {
     config.value.otg_network_interface = firstInterface
   }
-}
-
-type OtgSelfCheckLevel = 'info' | 'warn' | 'error'
-type OtgCheckGroupStatus = 'ok' | 'warn' | 'error' | 'skipped'
-
-interface OtgSelfCheckItem {
-  id: string
-  ok: boolean
-  level: OtgSelfCheckLevel
-  message: string
-  hint?: string
-  path?: string
-}
-
-interface OtgSelfCheckResult {
-  overall_ok: boolean
-  error_count: number
-  warning_count: number
-  hid_backend: string
-  selected_udc: string | null
-  bound_udc: string | null
-  udc_state: string | null
-  udc_speed: string | null
-  available_udcs: string[]
-  other_gadgets: string[]
-  checks: OtgSelfCheckItem[]
-}
-
-interface OtgCheckGroupDef {
-  id: string
-  titleKey: string
-  checkIds: string[]
-}
-
-interface OtgCheckGroup {
-  id: string
-  titleKey: string
-  status: OtgCheckGroupStatus
-  okCount: number
-  warningCount: number
-  errorCount: number
-  items: OtgSelfCheckItem[]
-}
-
-const otgSelfCheckLoading = ref(false)
-const otgSelfCheckResult = ref<OtgSelfCheckResult | null>(null)
-const otgSelfCheckError = ref('')
-const otgRunButtonPressed = ref(false)
-
-const otgCheckGroupDefs: OtgCheckGroupDef[] = [
-  {
-    id: 'udc',
-    titleKey: 'settings.otgSelfCheck.groups.udc',
-    checkIds: ['udc_dir_exists', 'udc_has_entries', 'configured_udc_valid'],
-  },
-  {
-    id: 'gadget_config',
-    titleKey: 'settings.otgSelfCheck.groups.gadgetConfig',
-    checkIds: ['configfs_mounted', 'usb_gadget_dir_exists', 'libcomposite_loaded'],
-  },
-  {
-    id: 'one_kvm',
-    titleKey: 'settings.otgSelfCheck.groups.oneKvm',
-    checkIds: ['one_kvm_gadget_exists', 'one_kvm_bound_udc', 'other_gadgets', 'udc_conflict'],
-  },
-  {
-    id: 'functions',
-    titleKey: 'settings.otgSelfCheck.groups.functions',
-    checkIds: [
-      'hid_functions_present',
-      'config_c1_exists',
-      'function_links_ok',
-      'hid_device_nodes',
-    ],
-  },
-  {
-    id: 'link',
-    titleKey: 'settings.otgSelfCheck.groups.link',
-    checkIds: ['udc_state', 'udc_speed'],
-  },
-]
-
-const otgCheckGroups = computed<OtgCheckGroup[]>(() => {
-  const items = otgSelfCheckResult.value?.checks || []
-  return otgCheckGroupDefs.map((group) => {
-    const groupItems = items.filter((item) => group.checkIds.includes(item.id))
-    const errorCount = groupItems.filter((item) => item.level === 'error').length
-    const warningCount = groupItems.filter((item) => item.level === 'warn').length
-    const okCount = Math.max(0, groupItems.length - errorCount - warningCount)
-    let status: OtgCheckGroupStatus = 'skipped'
-    if (groupItems.length > 0) {
-      if (errorCount > 0) status = 'error'
-      else if (warningCount > 0) status = 'warn'
-      else status = 'ok'
-    }
-
-    return {
-      id: group.id,
-      titleKey: group.titleKey,
-      status,
-      okCount,
-      warningCount,
-      errorCount,
-      items: groupItems,
-    }
-  })
-})
-
-function otgCheckLevelClass(level: OtgSelfCheckLevel): string {
-  if (level === 'error') return 'bg-destructive'
-  if (level === 'warn') return 'bg-warning'
-  return 'bg-info'
-}
-
-function otgCheckStatusText(level: OtgSelfCheckLevel): string {
-  if (level === 'error') return t('common.error')
-  if (level === 'warn') return t('common.warning')
-  return t('common.info')
-}
-
-function otgGroupStatusClass(status: OtgCheckGroupStatus): string {
-  if (status === 'error') return 'bg-destructive'
-  if (status === 'warn') return 'bg-warning'
-  if (status === 'ok') return 'bg-status-active'
-  return 'bg-muted-foreground/40'
-}
-
-function otgGroupStatusText(status: OtgCheckGroupStatus): string {
-  return t(`settings.otgSelfCheck.status.${status}`)
-}
-
-function otgGroupSummary(group: OtgCheckGroup): string {
-  if (group.items.length === 0) {
-    return t('settings.otgSelfCheck.notRun')
-  }
-  return t('settings.otgSelfCheck.groupCounts', {
-    ok: group.okCount,
-    warnings: group.warningCount,
-    errors: group.errorCount,
-  })
-}
-
-function otgCheckMessage(item: OtgSelfCheckItem): string {
-  const key = `settings.otgSelfCheck.messages.${item.id}`
-  const label = te(key) ? t(key) : item.message
-  const result = otgSelfCheckResult.value
-  if (!result) return label
-
-  const value = (name: string) => t(`settings.otgSelfCheck.values.${name}`)
-
-  switch (item.id) {
-    case 'udc_has_entries':
-      return `${label}：${result.available_udcs.length ? result.available_udcs.join(', ') : value('missing')}`
-    case 'configured_udc_valid':
-      if (!result.selected_udc) return `${label}：${value('notConfigured')}`
-      return `${label}：${item.ok ? result.selected_udc : `${value('missing')}/${result.selected_udc}`}`
-    case 'configfs_mounted':
-      return `${label}：${item.ok ? value('mounted') : value('unmounted')}`
-    case 'usb_gadget_dir_exists':
-      return `${label}：${item.ok ? value('available') : value('unavailable')}`
-    case 'libcomposite_loaded':
-      return `${label}：${item.ok ? value('available') : value('unavailable')}`
-    case 'one_kvm_gadget_exists':
-      return `${label}：${item.ok ? value('exists') : value('missing')}`
-    case 'other_gadgets':
-      return `${label}：${result.other_gadgets.length ? result.other_gadgets.join(', ') : value('none')}`
-    case 'one_kvm_bound_udc':
-      return `${label}：${result.bound_udc || value('unbound')}`
-    case 'udc_conflict':
-      return `${label}：${item.ok ? value('noConflict') : value('conflict')}`
-    case 'udc_state':
-      return `${label}：${result.udc_state || value('unknown')}`
-    case 'udc_speed':
-      return `${label}：${result.udc_speed || value('unknown')}`
-    default:
-      return `${label}：${item.ok ? value('normal') : value('abnormal')}`
-  }
-}
-
-function otgCheckHint(item: OtgSelfCheckItem): string {
-  if (!item.hint) return ''
-  const key = `settings.otgSelfCheck.hints.${item.id}`
-  return te(key) ? t(key) : item.hint
-}
-
-async function runOtgSelfCheck() {
-  if (!otgSupported.value) return
-  otgSelfCheckLoading.value = true
-  otgSelfCheckError.value = ''
-  try {
-    otgSelfCheckResult.value = await hidApi.otgSelfCheck()
-  } catch {
-    otgSelfCheckError.value = t('settings.otgSelfCheck.failed')
-  } finally {
-    otgSelfCheckLoading.value = false
-  }
-}
-
-async function onRunOtgSelfCheckClick() {
-  if (!otgSelfCheckLoading.value) {
-    otgRunButtonPressed.value = true
-    window.setTimeout(() => {
-      otgRunButtonPressed.value = false
-    }, 160)
-  }
-  await runOtgSelfCheck()
-}
-
-type VideoEncoderSelfCheckCell = VideoEncoderSelfCheckResponse['rows'][number]['cells'][number]
-type VideoEncoderSelfCheckRow = VideoEncoderSelfCheckResponse['rows'][number]
-
-const videoEncoderSelfCheckLoading = ref(false)
-const videoEncoderSelfCheckResult = ref<VideoEncoderSelfCheckResponse | null>(null)
-const videoEncoderSelfCheckError = ref('')
-const videoEncoderRunButtonPressed = ref(false)
-
-function videoEncoderCell(
-  row: VideoEncoderSelfCheckRow,
-  codecId: string,
-): VideoEncoderSelfCheckCell | undefined {
-  return row.cells.find((cell) => cell.codec_id === codecId)
-}
-
-const currentHardwareEncoderText = computed(() =>
-  videoEncoderSelfCheckResult.value?.current_hardware_encoder === 'None'
-    ? t('settings.encoderSelfCheck.none')
-    : videoEncoderSelfCheckResult.value?.current_hardware_encoder ||
-      t('settings.encoderSelfCheck.none'),
-)
-
-function videoEncoderCodecLabel(codecId: string, codecName: string): string {
-  return codecId === 'h265' ? 'H.265' : codecName
-}
-
-function videoEncoderCellClass(ok: boolean | undefined): string {
-  return ok ? 'text-success' : 'text-destructive'
-}
-
-function videoEncoderCellSymbol(ok: boolean | undefined): string {
-  return ok ? '✓' : '✗'
-}
-
-function videoEncoderCellTime(cell: VideoEncoderSelfCheckCell | undefined): string {
-  if (!cell || typeof cell.elapsed_ms !== 'number') return '-'
-  return `${cell.elapsed_ms}ms`
-}
-
-async function runVideoEncoderSelfCheck() {
-  videoEncoderSelfCheckLoading.value = true
-  videoEncoderSelfCheckError.value = ''
-  try {
-    videoEncoderSelfCheckResult.value = await streamApi.encoderSelfCheck()
-  } catch {
-    videoEncoderSelfCheckError.value = t('settings.encoderSelfCheck.failed')
-  } finally {
-    videoEncoderSelfCheckLoading.value = false
-  }
-}
-
-async function onRunVideoEncoderSelfCheckClick() {
-  if (!videoEncoderSelfCheckLoading.value) {
-    videoEncoderRunButtonPressed.value = true
-    window.setTimeout(() => {
-      videoEncoderRunButtonPressed.value = false
-    }, 160)
-  }
-  await runVideoEncoderSelfCheck()
-}
-
-const usbDevices = ref<import('@/api').UsbDeviceInfo[]>([])
-const usbDevicesLoading = ref(false)
-const usbDevicesError = ref('')
-const usbResetTarget = ref<import('@/api').UsbDeviceInfo | null>(null)
-const usbResetLoading = ref(false)
-
-async function fetchUsbDevices() {
-  if (!usbResetSupported.value) {
-    usbDevices.value = []
-    return
-  }
-  usbDevicesLoading.value = true
-  usbDevicesError.value = ''
-  try {
-    usbDevices.value = await usbApi.listDevices()
-  } catch {
-    usbDevicesError.value = t('settings.usbDevices.loadFailed')
-  } finally {
-    usbDevicesLoading.value = false
-  }
-}
-
-async function confirmUsbReset() {
-  if (!usbResetSupported.value || !usbResetTarget.value) return
-  usbResetLoading.value = true
-  try {
-    await usbApi.resetDevice(usbResetTarget.value.bus_num, usbResetTarget.value.dev_num)
-  } catch {
-  } finally {
-    usbResetLoading.value = false
-    usbResetTarget.value = null
-    setTimeout(() => fetchUsbDevices(), 1500)
-  }
-}
-
-function usbSpeedLabel(speed?: string): string {
-  if (!speed) return '-'
-  const map: Record<string, string> = {
-    '1.5': '1.5 Mbps',
-    '12': '12 Mbps',
-    '480': '480 Mbps',
-    '5000': '5 Gbps',
-    '10000': '10 Gbps',
-  }
-  return map[speed] || `${speed} Mbps`
 }
 
 const effectiveOtgFunctions = computed(() => ({ ...config.value.hid_otg_functions }))
@@ -1305,211 +738,6 @@ const atxDriverOptions = computed(() => {
     : options
 })
 
-const availableBackends = ref<EncoderBackendInfo[]>([])
-
-const selectedBackendFormats = computed(() => {
-  if (config.value.encoder_backend === 'auto') return []
-  const backend = availableBackends.value.find((b) => b.id === config.value.encoder_backend)
-  return backend?.supported_formats || []
-})
-
-const videoDeviceSelection = computed({
-  get: () => config.value.video_device,
-  set: (value) => {
-    config.value.video_device = value
-  },
-})
-const videoFormatSelection = computed({
-  get: () => config.value.video_format,
-  set: (value) => {
-    config.value.video_format = value
-  },
-})
-const videoResolutionSelection = computed({
-  get: () => `${config.value.video_width}x${config.value.video_height}`,
-  set: (value) => {
-    const [width, height] = value.split('x').map(Number)
-    if (width && height) {
-      config.value.video_width = width
-      config.value.video_height = height
-    }
-  },
-})
-const videoFpsSelection = computed<number | null>({
-  get: () => config.value.video_fps,
-  set: (value) => {
-    if (value !== null) config.value.video_fps = value
-  },
-})
-
-const videoConfiguration = useVideoDeviceConfiguration({
-  devices: computed(() => devices.value.video),
-  selection: {
-    device: videoDeviceSelection,
-    format: videoFormatSelection,
-    resolution: videoResolutionSelection,
-    fps: videoFpsSelection,
-  },
-  active: computed(() => activeSection.value === 'video'),
-  listenForStreamEvents: true,
-  preferredFormat: (device) =>
-    device.formats.find(
-      (format) =>
-        getVideoFormatState(format.format, 'config', config.value.encoder_backend) !==
-        'unsupported',
-    )?.format,
-})
-const {
-  selectedDevice,
-  isSourceFollowing,
-  availableFormats,
-  availableResolutions,
-  availableFps,
-  refreshInputStatus,
-  refreshingInputStatus,
-} = videoConfiguration
-
-const availableFormatOptions = computed(() => {
-  return availableFormats.value.map((format) => {
-    const state = getVideoFormatState(format.format, 'config', config.value.encoder_backend)
-    return {
-      ...format,
-      state,
-      disabled: state === 'unsupported',
-    }
-  })
-})
-
-const selectableFormats = computed(() => {
-  return availableFormatOptions.value.filter((format) => !format.disabled)
-})
-
-watch(
-  selectableFormats,
-  () => {
-    if (selectableFormats.value.length === 0) {
-      config.value.video_format = ''
-      return
-    }
-
-    const isValid = selectableFormats.value.some((f) => f.format === config.value.video_format)
-    if (!isValid) {
-      config.value.video_format = selectableFormats.value[0]?.format || ''
-    }
-  },
-  { deep: true },
-)
-
-watch(
-  () => authStore.user,
-  (value) => {
-    if (value) {
-      usernameInput.value = value
-    }
-  },
-)
-
-async function changeUsername() {
-  usernameError.value = ''
-  usernameSaved.value = false
-
-  if (usernameInput.value.length < 2) {
-    usernameError.value = t('auth.enterUsername')
-    return
-  }
-  if (!usernamePassword.value) {
-    usernameError.value = t('auth.enterPassword')
-    return
-  }
-
-  usernameSaving.value = true
-  try {
-    await authApi.changeUsername(usernameInput.value, usernamePassword.value)
-    usernameSaved.value = true
-    usernamePassword.value = ''
-    await authStore.checkAuth()
-    usernameInput.value = authStore.user || usernameInput.value
-    setTimeout(() => {
-      usernameSaved.value = false
-    }, 2000)
-  } catch (e) {
-    usernameError.value = t('auth.invalidPassword')
-  } finally {
-    usernameSaving.value = false
-  }
-}
-
-async function changePassword() {
-  passwordError.value = ''
-  passwordSaved.value = false
-
-  if (!currentPassword.value) {
-    passwordError.value = t('auth.enterPassword')
-    return
-  }
-  if (newPassword.value.length < 4) {
-    passwordError.value = t('setup.passwordHint')
-    return
-  }
-  if (newPassword.value !== confirmPassword.value) {
-    passwordError.value = t('setup.passwordMismatch')
-    return
-  }
-
-  passwordSaving.value = true
-  try {
-    await authApi.changePassword(currentPassword.value, newPassword.value)
-    currentPassword.value = ''
-    newPassword.value = ''
-    confirmPassword.value = ''
-    passwordSaved.value = true
-    setTimeout(() => {
-      passwordSaved.value = false
-    }, 2000)
-  } catch (e) {
-    passwordError.value = t('auth.invalidPassword')
-  } finally {
-    passwordSaving.value = false
-  }
-}
-
-const videoSaving = ref<'capture' | 'encoder' | 'connection' | null>(null)
-async function saveVideoCard(card: 'capture' | 'encoder' | 'connection') {
-  if (videoSaving.value) return
-  videoSaving.value = card
-  try {
-    if (card === 'capture') {
-      await configStore.updateVideo(
-        isSourceFollowing.value
-          ? { device: config.value.video_device || undefined }
-          : {
-              device: config.value.video_device || undefined,
-              format: config.value.video_format || undefined,
-              width: config.value.video_width,
-              height: config.value.video_height,
-              fps: toConfigFps(config.value.video_fps),
-            },
-      )
-    } else if (card === 'encoder') {
-      await configStore.updateStream({ encoder: config.value.encoder_backend as any })
-    } else {
-      await configStore.updateStream({
-        stun_server: config.value.stun_server.trim(),
-        turn_server: config.value.turn_server.trim(),
-        turn_username: config.value.turn_username.trim(),
-        turn_password: config.value.turn_password.trim(),
-      })
-    }
-    toast.success(t('settingsUi.saveDone'))
-  } catch (error) {
-    toast.error(t('settingsUi.saveFailed'), {
-      description: error instanceof Error ? error.message : undefined,
-    })
-  } finally {
-    videoSaving.value = null
-  }
-}
-
 const hidSaveScope = ref<'features' | 'identity'>('features')
 async function saveHidSettings(scope: 'features' | 'identity' = 'features') {
   if (loading.value) return
@@ -1629,11 +857,9 @@ const hidFeaturesDirty = computed(
       (!!otgIdentityBaseline.value && otgIdentityBaseline.value !== otgIdentitySnapshot())),
 )
 
-async function loadConfig() {
+async function loadHidConfig() {
   try {
-    const [video, stream, hid, msd, otgNetwork, uac] = await Promise.all([
-      configStore.refreshVideo(),
-      configStore.refreshStream(),
+    const [hid, msd, otgNetwork, uac] = await Promise.all([
       configStore.refreshHid(),
       msdSupported.value ? configStore.refreshMsd() : Promise.resolve(null),
       otgSupported.value
@@ -1651,11 +877,6 @@ async function loadConfig() {
     ])
 
     config.value = {
-      video_device: video.device || '',
-      video_format: video.format || '',
-      video_width: video.width || 1920,
-      video_height: video.height || 1080,
-      video_fps: video.fps || 30,
       hid_backend: hid.backend || 'none',
       hid_serial_device: hid.ch9329_port || '',
       hid_serial_baudrate: hid.ch9329_baudrate || 9600,
@@ -1676,11 +897,6 @@ async function loadConfig() {
       otg_network_driver: otgNetwork?.driver_mode ?? 'ncm',
       uac_enabled: uac?.enabled ?? false,
       otg_network_interface: otgNetwork?.bridge_interface ?? '',
-      encoder_backend: stream.encoder || 'auto',
-      stun_server: stream.stun_server || '',
-      turn_server: stream.turn_server || '',
-      turn_username: stream.turn_username || '',
-      turn_password: stream.turn_password || '',
     }
     if (otgNetworkInterfacesLoaded.value) {
       syncOtgNetworkInterface()
@@ -1740,35 +956,6 @@ async function loadHidDeviceOptions() {
   await Promise.all([loadDeviceConfig(), loadOtgNetworkInterfaces()])
 }
 
-async function loadBackends() {
-  try {
-    const result = await streamApi.getCodecs()
-    availableBackends.value = result.backends || []
-  } catch {}
-}
-
-async function loadAuthConfig() {
-  authConfigLoading.value = true
-  try {
-    authConfig.value = await configStore.refreshAuth()
-  } catch {
-  } finally {
-    authConfigLoading.value = false
-  }
-}
-
-async function saveAuthConfig() {
-  authConfigLoading.value = true
-  try {
-    authConfig.value = await configStore.updateAuth({
-      single_user_allow_multiple_sessions: authConfig.value.single_user_allow_multiple_sessions,
-    })
-  } catch {
-  } finally {
-    authConfigLoading.value = false
-  }
-}
-
 async function loadExtensions(only?: ExtensionConfigId) {
   extensionsLoading.value = true
   try {
@@ -1780,42 +967,6 @@ async function loadExtensions(only?: ExtensionConfigId) {
           enabled: ttyd.enabled,
           shell: ttyd.shell,
         }
-      if (!only || only === 'gostc')
-        extConfig.value.gostc = {
-          ...extensions.value.gostc.config,
-          key: extensions.value.gostc.config.key || '',
-        }
-      if (!only || only === 'easyfrp')
-        extConfig.value.easyfrp = { ...extensions.value.easyfrp.config }
-      const easytier = extensions.value.easytier.config
-      if (!only || only === 'easytier')
-        extConfig.value.easytier = {
-          enabled: easytier.enabled,
-          config_mode: easytier.config_mode || EasytierConfigMode.Quick,
-          network_name: easytier.network_name,
-          network_secret: easytier.network_secret,
-          peer_urls: easytier.peer_urls || [],
-          virtual_ip: easytier.virtual_ip || '',
-          custom_toml: easytier.custom_toml || '',
-        }
-      const frpc = extensions.value.frpc.config
-      if (!only || only === 'frpc')
-        extConfig.value.frpc = {
-          enabled: frpc.enabled,
-          config_mode: frpc.config_mode || FrpcConfigMode.Quick,
-          proxy_name: frpc.proxy_name,
-          proxy_type: frpc.proxy_type,
-          server_addr: frpc.server_addr,
-          server_port: frpc.server_port,
-          token: frpc.token,
-          local_ip: frpc.local_ip,
-          local_port: frpc.local_port,
-          remote_port: frpc.remote_port,
-          custom_domain: frpc.custom_domain || '',
-          secret_key: frpc.secret_key,
-          tls: frpc.tls,
-          custom_toml: frpc.custom_toml || '',
-        }
     }
   } catch {
   } finally {
@@ -1823,23 +974,17 @@ async function loadExtensions(only?: ExtensionConfigId) {
   }
 }
 
-type ExtensionConfigId = 'ttyd' | 'gostc' | 'easyfrp' | 'easytier' | 'frpc'
-type ValidatedExtensionConfigId = Exclude<ExtensionConfigId, 'ttyd'>
+type ExtensionConfigId = 'ttyd'
 
 const extensionBusy = ref<Record<ExtensionConfigId, boolean>>({
   ttyd: false,
-  gostc: false,
-  easyfrp: false,
-  easytier: false,
-  frpc: false,
 })
 async function startExtension(id: ExtensionConfigId) {
   if (extensionBusy.value[id]) return
-  if (id !== 'ttyd' && !validateExtensionConfig(id)) return
 
   extensionBusy.value[id] = true
   try {
-    await persistExtensionConfig(id)
+    await persistExtensionConfig()
     await extensionsApi.start(id)
     await loadExtensions(id)
   } catch {
@@ -1867,43 +1012,16 @@ async function refreshExtensionLogs(id: ExtensionConfigId) {
   } catch {}
 }
 
-async function persistExtensionConfig(id: ExtensionConfigId) {
-  if (id === 'ttyd') {
-    await extensionsApi.updateTtyd(extConfig.value.ttyd)
-  } else if (id === 'gostc') {
-    await extensionsApi.updateGostc(extConfig.value.gostc)
-  } else if (id === 'easyfrp') {
-    await extensionsApi.updateEasyfrp(extConfig.value.easyfrp)
-  } else if (id === 'easytier') {
-    await extensionsApi.updateEasytier(extConfig.value.easytier)
-  } else if (id === 'frpc') {
-    const frpc = extConfig.value.frpc
-    await extensionsApi.updateFrpc({
-      ...frpc,
-      remote_port: frpcQuickMode.value && showFrpcRemotePort.value ? frpc.remote_port : undefined,
-      custom_domain:
-        frpcQuickMode.value && showFrpcCustomDomain.value
-          ? frpc.custom_domain || undefined
-          : undefined,
-      secret_key: frpcQuickMode.value && showFrpcSecretKey.value ? frpc.secret_key : '',
-    })
-  }
+async function persistExtensionConfig() {
+  await extensionsApi.updateTtyd(extConfig.value.ttyd)
 }
 
 async function saveExtensionConfig(id: ExtensionConfigId) {
   if (extensionBusy.value[id]) return
-  if (id !== 'ttyd') {
-    const shouldValidate =
-      extConfig.value[id].enabled ||
-      (id === 'easytier' && extConfig.value.easytier.config_mode === EasytierConfigMode.Full) ||
-      (id === 'frpc' && extConfig.value.frpc.config_mode === FrpcConfigMode.Full)
-    if (shouldValidate && !validateExtensionConfig(id)) return
-  }
-
   loading.value = true
   extensionBusy.value[id] = true
   try {
-    await persistExtensionConfig(id)
+    await persistExtensionConfig()
     await loadExtensions(id)
     toast.success(t('settingsUi.saveDone'))
   } catch {
@@ -1919,19 +1037,6 @@ function isExtRunning(status: ExtensionStatus | undefined): boolean {
 
 function openTerminal() {
   showTerminalDialog.value = true
-}
-
-function addEasytierPeer() {
-  if (!extConfig.value.easytier.peer_urls) {
-    extConfig.value.easytier.peer_urls = []
-  }
-  extConfig.value.easytier.peer_urls.push('')
-}
-
-function removeEasytierPeer(index: number) {
-  if (extConfig.value.easytier.peer_urls) {
-    extConfig.value.easytier.peer_urls.splice(index, 1)
-  }
 }
 
 async function loadAtxConfig() {
@@ -2090,29 +1195,6 @@ watch(
     clearAtxSerialDeviceConflicts()
   },
 )
-
-function showValidationError(message: string): boolean {
-  toast.error(t('api.operationFailed'), {
-    description: message,
-    duration: 4000,
-  })
-  return false
-}
-
-function validateExtensionConfig(id: ValidatedExtensionConfigId): boolean {
-  let message = ''
-  if (id === 'gostc') {
-    message = gostcValidationMessage.value
-  } else if (id === 'easyfrp') {
-    message = easyfrpValidationMessage.value
-  } else if (id === 'easytier') {
-    message = easytierValidationMessage.value
-  } else {
-    message = frpcValidationMessage.value
-  }
-
-  return !message || showValidationError(message)
-}
 
 function normalizeBindAddresses(addresses: string[]): string[] {
   return addresses.map((addr) => addr.trim()).filter(Boolean)
@@ -2329,122 +1411,6 @@ async function triggerAutoRestart() {
   }
 }
 
-async function loadUpdateOverview() {
-  updateLoading.value = true
-  try {
-    updateOverview.value = await updateApi.overview(updateChannel.value)
-  } catch (e) {
-    const message = e instanceof Error ? e.message : t('settings.updateOverviewLoadFailed')
-    toast.error(t('settings.updateOverviewLoadFailed'), {
-      description: message,
-      duration: 4000,
-    })
-  } finally {
-    updateLoading.value = false
-  }
-}
-
-async function refreshUpdateStatus() {
-  try {
-    updateStatus.value = await updateApi.status()
-
-    if (updateSawRestarting.value && !updateAutoReloadTriggered.value) {
-      if (updateSawRequestFailure.value || updateStatus.value.phase === 'idle') {
-        updateAutoReloadTriggered.value = true
-        router.replace('/login')
-      }
-    }
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 401) {
-      updateAutoReloadTriggered.value = true
-      authStore.isAuthenticated = false
-      authStore.user = null
-      stopUpdatePolling()
-      router.replace('/login')
-      return
-    }
-    if (updateSawRestarting.value) {
-      updateSawRequestFailure.value = true
-    }
-  }
-}
-
-function stopUpdatePolling() {
-  if (updateStatusTimer !== null) {
-    window.clearInterval(updateStatusTimer)
-    updateStatusTimer = null
-  }
-}
-
-function startUpdatePolling() {
-  if (updateStatusTimer !== null) return
-  updateStatusTimer = window.setInterval(async () => {
-    await refreshUpdateStatus()
-    if (updateStatus.value?.phase === 'restarting') {
-      updateSawRestarting.value = true
-    }
-    if (!updateRunning.value) {
-      stopUpdatePolling()
-      await loadUpdateOverview()
-    }
-  }, 1000)
-}
-
-async function startOnlineUpgrade() {
-  if (!onlineUpgradeSupported.value) return
-  try {
-    updateSawRestarting.value = false
-    updateSawRequestFailure.value = false
-    updateAutoReloadTriggered.value = false
-    await updateApi.upgrade({ channel: updateChannel.value })
-    await refreshUpdateStatus()
-    startUpdatePolling()
-  } catch {}
-}
-
-function updatePhaseText(phase?: string): string {
-  switch (phase) {
-    case 'idle':
-      return t('settings.updatePhaseIdle')
-    case 'checking':
-      return t('settings.updatePhaseChecking')
-    case 'downloading':
-      return t('settings.updatePhaseDownloading')
-    case 'verifying':
-      return t('settings.updatePhaseVerifying')
-    case 'installing':
-      return t('settings.updatePhaseInstalling')
-    case 'restarting':
-      return t('settings.updatePhaseRestarting')
-    case 'success':
-      return t('settings.updatePhaseSuccess')
-    case 'failed':
-      return t('settings.updatePhaseFailed')
-    default:
-      return t('common.unknown')
-  }
-}
-
-function localizeUpdateMessage(message?: string): string | null {
-  if (!message) return null
-
-  if (message === 'Checking for updates') return t('settings.updateMsgChecking')
-  if (message.startsWith('Downloading binary')) {
-    return message.replace('Downloading binary', t('settings.updateMsgDownloading'))
-  }
-  if (message === 'Verifying sha256') return t('settings.updateMsgVerifying')
-  if (message === 'Replacing binary') return t('settings.updateMsgInstalling')
-  if (message === 'Restarting service') return t('settings.updateMsgRestarting')
-
-  return message
-}
-
-function updateStatusBadgeText(): string {
-  return (
-    localizeUpdateMessage(updateStatus.value?.message) || updatePhaseText(updateStatus.value?.phase)
-  )
-}
-
 onMounted(async () => {
   const initialSection = normalizeSettingsSection(route.query.tab)
   if (initialSection) {
@@ -2453,25 +1419,13 @@ onMounted(async () => {
 
   await systemStore.fetchSystemInfo()
   ensureVisibleSection()
-  usernameInput.value = authStore.user || ''
   await loadSectionData(activeSection.value)
 
-  if (updateRunning.value) {
-    startUpdatePolling()
-  }
-})
-
-watch(updateChannel, async () => {
-  if (activeSection.value === 'about') {
-    await loadUpdateOverview()
-  }
 })
 
 watch(
   () => config.value.hid_backend,
   () => {
-    otgSelfCheckResult.value = null
-    otgSelfCheckError.value = ''
     if (usesCh9329(config.value.hid_backend)) {
       void loadCh9329Descriptor()
     } else {
@@ -2499,9 +1453,7 @@ watch(
   },
 )
 
-watch(isWindows, () => {
-  ensureVisibleSection()
-})
+watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSection)
 </script>
 
 <template>
@@ -2589,6 +1541,10 @@ watch(isWindows, () => {
               {{ sectionMeta.description }}
             </p>
           </header>
+
+          <div v-if="activePlugins.length" class="settings-section-services">
+            <PluginCard v-for="plugin in activePlugins" :key="plugin.manifest.id" :plugin="plugin" />
+          </div>
 
           <!-- Appearance Section -->
           <div v-show="activeSection === 'appearance'" class="space-y-4">
@@ -2715,324 +1671,11 @@ watch(isWindows, () => {
           </div>
 
           <!-- Account Section -->
-          <McpSettingsCard v-if="activeSection === 'mcp'" />
+          <McpSettingsCard v-if="activeSection === 'mcp' && hasFeature('mcp')" />
 
-          <div v-show="activeSection === 'account'" class="space-y-4">
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.usernameDesc')">{{
-                  t('settings.username')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-save-action">
-                    <Button @click="changeUsername" :disabled="usernameSaving">
-                      <Loader2 v-if="usernameSaving" class="size-4 mr-2 animate-spin" />
-                      <Save v-else class="size-4 mr-2" />
-                      {{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-field space-y-2">
-                  <Label for="account-username">{{ t('settings.username') }}</Label>
-                  <Input id="account-username" v-model="usernameInput" autocomplete="username" />
-                </div>
-                <div class="settings-field space-y-2">
-                  <Label for="account-username-password">{{ t('settings.currentPassword') }}</Label>
-                  <Input
-                    id="account-username-password"
-                    v-model="usernamePassword"
-                    type="password"
-                    autocomplete="current-password"
-                  />
-                </div>
-                <p v-if="usernameError" class="text-xs text-destructive">{{ usernameError }}</p>
-                <p v-else-if="usernameSaved" class="flex items-center gap-1.5 text-xs text-success">
-                  <Check class="size-3.5" />{{ t('common.success') }}
-                </p>
-              </CardContent>
-            </Card>
+          <AccountSettings :active="activeSection === 'account'" />
 
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.passwordDesc')">{{
-                  t('settings.changePassword')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-save-action">
-                    <Button @click="changePassword" :disabled="passwordSaving">
-                      <Loader2 v-if="passwordSaving" class="size-4 mr-2 animate-spin" />
-                      <Save v-else class="size-4 mr-2" />
-                      {{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-field space-y-2">
-                  <Label for="account-current-password">{{ t('settings.currentPassword') }}</Label>
-                  <Input
-                    id="account-current-password"
-                    v-model="currentPassword"
-                    type="password"
-                    autocomplete="current-password"
-                  />
-                </div>
-                <div class="settings-field space-y-2">
-                  <Label for="account-new-password">{{ t('settings.newPassword') }}</Label>
-                  <Input
-                    id="account-new-password"
-                    v-model="newPassword"
-                    type="password"
-                    autocomplete="new-password"
-                  />
-                </div>
-                <div class="settings-field space-y-2">
-                  <Label for="account-confirm-password">{{ t('auth.confirmPassword') }}</Label>
-                  <Input
-                    id="account-confirm-password"
-                    v-model="confirmPassword"
-                    type="password"
-                    autocomplete="new-password"
-                  />
-                </div>
-                <p v-if="passwordError" class="text-xs text-destructive">{{ passwordError }}</p>
-                <p v-else-if="passwordSaved" class="flex items-center gap-1.5 text-xs text-success">
-                  <Check class="size-3.5" />{{ t('common.success') }}
-                </p>
-              </CardContent>
-            </Card>
-
-            <TotpSettingsCard />
-
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.authSettingsDesc')">{{
-                  t('settings.authSettings')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-save-action">
-                    <Button @click="saveAuthConfig" :disabled="authConfigLoading">
-                      <Loader2 v-if="authConfigLoading" class="size-4 mr-2 animate-spin" />
-                      <Save v-else class="size-4 mr-2" />
-                      {{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-toggle flex items-start justify-between gap-4">
-                  <Label>{{ t('settings.allowMultipleSessions') }}</Label>
-                  <Switch
-                    v-model="authConfig.single_user_allow_multiple_sessions"
-                    :disabled="authConfigLoading"
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <!-- Video Section -->
-          <div v-show="activeSection === 'video'" class="space-y-4">
-            <!-- Video Device Settings -->
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.videoSettingsDesc')">{{
-                  t('settings.videoSettings')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    :aria-label="t('common.refresh')"
-                    @click="loadDeviceConfig"
-                  >
-                    <RefreshCw class="size-4" />
-                  </Button>
-                  <div class="settings-save-action">
-                    <Button :disabled="videoSaving !== null" @click="saveVideoCard('capture')"
-                      ><Loader2 v-if="videoSaving === 'capture'" class="size-4 animate-spin" /><Save
-                        v-else
-                        class="size-4"
-                      />{{ t('settingsUi.saveCapture') }}</Button
-                    >
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-field space-y-2">
-                  <Label for="video-device">{{ t('settings.videoDevice') }}</Label>
-                  <Select
-                    :model-value="config.video_device"
-                    @update:model-value="
-                      (value) =>
-                        (config.video_device = value === EMPTY_SELECT_VALUE ? '' : String(value))
-                    "
-                  >
-                    <SelectTrigger id="video-device" class="w-full"
-                      ><SelectValue :placeholder="t('settings.selectDevice')"
-                    /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                        t('settings.selectDevice')
-                      }}</SelectItem>
-                      <SelectItem v-for="dev in devices.video" :key="dev.path" :value="dev.path">{{
-                        formatVideoDeviceLabel(dev)
-                      }}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <VideoInputFields
-                  v-if="selectedDevice"
-                  :device="selectedDevice"
-                  :formats="availableFormatOptions"
-                  :resolutions="availableResolutions"
-                  :fps-options="availableFps"
-                  :format="config.video_format"
-                  :resolution="videoResolutionSelection"
-                  :fps="config.video_fps"
-                  :refreshing="refreshingInputStatus"
-                  @update:format="config.video_format = $event"
-                  @update:resolution="videoResolutionSelection = $event"
-                  @update:fps="config.video_fps = $event"
-                  @refresh="refreshInputStatus"
-                />
-              </CardContent>
-            </Card>
-
-            <!-- Encoder Settings -->
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.encoderBackendDesc')">{{
-                  t('settings.encoderBackend')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-save-action">
-                    <Button :disabled="videoSaving !== null" @click="saveVideoCard('encoder')"
-                      ><Loader2 v-if="videoSaving === 'encoder'" class="size-4 animate-spin" /><Save
-                        v-else
-                        class="size-4"
-                      />{{ t('settingsUi.saveEncoder') }}</Button
-                    >
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-field space-y-2">
-                  <Label for="encoder-backend">{{ t('settings.backend') }}</Label>
-                  <Select v-model="config.encoder_backend">
-                    <SelectTrigger id="encoder-backend" class="w-full"
-                      ><SelectValue
-                    /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="auto">{{ t('settings.autoRecommended') }}</SelectItem>
-                      <SelectItem
-                        v-for="backend in availableBackends"
-                        :key="backend.id"
-                        :value="backend.id"
-                        >{{ backend.name }}
-                        {{
-                          backend.is_hardware
-                            ? `(${t('settings.hardware')})`
-                            : `(${t('settings.software')})`
-                        }}</SelectItem
-                      >
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div
-                  v-if="config.encoder_backend !== 'auto' && selectedBackendFormats.length > 0"
-                  class="settings-field space-y-2"
-                >
-                  <Label>{{ t('settings.supportedFormats') }}</Label>
-                  <div class="flex flex-wrap gap-2">
-                    <Badge
-                      v-for="format in selectedBackendFormats"
-                      :key="format"
-                      variant="outline"
-                      >{{ format.toUpperCase() }}</Badge
-                    >
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <!-- WebRTC/STUN/TURN Settings -->
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.webrtcSettingsDesc')">{{
-                  t('settings.webrtcSettings')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-save-action">
-                    <Button :disabled="videoSaving !== null" @click="saveVideoCard('connection')"
-                      ><Loader2
-                        v-if="videoSaving === 'connection'"
-                        class="size-4 animate-spin"
-                      /><Save v-else class="size-4" />{{ t('settingsUi.saveConnection') }}</Button
-                    >
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-field space-y-2">
-                  <Label for="stun-server">{{ t('settings.stunServer') }}</Label>
-                  <Input
-                    id="stun-server"
-                    v-model="config.stun_server"
-                    :placeholder="t('settings.stunServerPlaceholder')"
-                  />
-                </div>
-                <Separator />
-                <div class="settings-field space-y-2">
-                  <Label for="turn-server">{{ t('settings.turnServer') }}</Label>
-                  <Input
-                    id="turn-server"
-                    v-model="config.turn_server"
-                    :placeholder="t('settings.turnServerPlaceholder')"
-                  />
-                </div>
-                <div class="settings-field-list grid gap-4 sm:grid-cols-2">
-                  <div class="settings-field space-y-2">
-                    <Label for="turn-username">{{ t('settings.turnUsername') }}</Label>
-                    <Input
-                      id="turn-username"
-                      v-model="config.turn_username"
-                      :disabled="!config.stun_server && !config.turn_server"
-                    />
-                  </div>
-                  <div class="settings-field space-y-2">
-                    <Label for="turn-password">{{ t('settings.turnPassword') }}</Label>
-                    <div class="relative">
-                      <Input
-                        id="turn-password"
-                        v-model="config.turn_password"
-                        :type="showPasswords ? 'text' : 'password'"
-                        autocomplete="off"
-                        :disabled="!config.stun_server && !config.turn_server"
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        class="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground"
-                        :aria-label="
-                          showPasswords
-                            ? t('extensions.rustdesk.hidePassword')
-                            : t('extensions.rustdesk.showPassword')
-                        "
-                        @click="showPasswords = !showPasswords"
-                      >
-                        <Eye v-if="!showPasswords" class="size-4" />
-                        <EyeOff v-else class="size-4" />
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+          <VideoSettings :active="activeSection === 'video'" />
 
           <!-- HID Section -->
           <div v-show="activeSection === 'hid'" class="space-y-4">
@@ -3040,8 +1683,8 @@ watch(isWindows, () => {
               v-if="activeSection === 'hid'"
               :active="activeSection === 'hid'"
               :dirty="hidFeaturesDirty"
-              @applied="loadConfig"
-              @discard="loadConfig"
+              @applied="loadHidConfig"
+              @discard="loadHidConfig"
             />
             <Card v-if="supportsOtgFunctions(configStore.hid?.backend)" class="hid-feature-card"
               ><CardHeader class="settings-card-heading"
@@ -3473,401 +2116,13 @@ watch(isWindows, () => {
             >
           </div>
 
-          <!-- Environment Section -->
-          <div v-show="activeSection === 'environment'" class="settings-environment">
-            <Card v-if="otgSupported" :class="{ 'settings-wide': otgSelfCheckResult }">
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.otgSelfCheck.desc')">{{
-                  t('settings.otgSelfCheck.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    :disabled="otgSelfCheckLoading"
-                    :class="[
-                      'transition-all duration-150 active:scale-95 active:brightness-95',
-                      otgRunButtonPressed ? 'scale-95 brightness-95' : '',
-                    ]"
-                    @click="onRunOtgSelfCheckClick"
-                  >
-                    <RefreshCw
-                      class="size-4 mr-2"
-                      :class="{ 'animate-spin': otgSelfCheckLoading }"
-                    />
-                    {{ t('settings.otgSelfCheck.run') }}
-                  </Button>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-3">
-                <p v-if="otgSelfCheckError" class="text-xs text-destructive">
-                  {{ otgSelfCheckError }}
-                </p>
-
-                <template v-if="otgSelfCheckResult">
-                  <div class="flex flex-wrap gap-2 text-xs">
-                    <Badge
-                      :variant="otgSelfCheckResult.overall_ok ? 'default' : 'destructive'"
-                      class="font-medium"
-                    >
-                      {{ t('settings.otgSelfCheck.overall') }}：{{
-                        otgSelfCheckResult.overall_ok
-                          ? t('settings.otgSelfCheck.ok')
-                          : t('settings.otgSelfCheck.hasIssues')
-                      }}
-                    </Badge>
-                    <Badge variant="outline" class="font-normal">
-                      {{
-                        t('settings.otgSelfCheck.counts', {
-                          errors: otgSelfCheckResult.error_count,
-                          warnings: otgSelfCheckResult.warning_count,
-                        })
-                      }}
-                    </Badge>
-                    <Badge variant="secondary" class="font-normal">
-                      {{ t('settings.otgSelfCheck.selectedUdc') }}：{{
-                        otgSelfCheckResult.selected_udc || '-'
-                      }}
-                    </Badge>
-                    <Badge variant="secondary" class="font-normal">
-                      {{ t('settings.otgSelfCheck.boundUdc') }}：{{
-                        otgSelfCheckResult.bound_udc || '-'
-                      }}
-                    </Badge>
-                  </div>
-
-                  <div class="rounded-md border divide-y">
-                    <details
-                      v-for="group in otgCheckGroups"
-                      :key="group.id"
-                      :open="group.status === 'error' || group.status === 'warn'"
-                      class="group"
-                    >
-                      <summary
-                        class="list-none cursor-pointer px-4 py-3 flex items-center justify-between gap-3 hover:bg-muted/40"
-                      >
-                        <div class="flex items-center gap-2 min-w-0">
-                          <span
-                            class="inline-block size-2 rounded-full shrink-0"
-                            :class="otgGroupStatusClass(group.status)"
-                          />
-                          <span class="text-sm font-medium truncate leading-6">{{
-                            t(group.titleKey)
-                          }}</span>
-                        </div>
-                        <div class="flex items-center gap-2 shrink-0">
-                          <span class="text-xs text-muted-foreground">{{
-                            otgGroupSummary(group)
-                          }}</span>
-                          <Badge variant="outline" class="text-[10px] h-5 px-1.5">{{
-                            otgGroupStatusText(group.status)
-                          }}</Badge>
-                        </div>
-                      </summary>
-
-                      <div v-if="group.items.length > 0" class="border-t bg-muted/20">
-                        <div
-                          v-for="item in group.items"
-                          :key="item.id"
-                          class="px-4 py-3 border-b last:border-b-0"
-                        >
-                          <div class="flex items-start gap-2">
-                            <span
-                              class="inline-block size-2 rounded-full mt-1.5 shrink-0"
-                              :class="otgCheckLevelClass(item.level)"
-                            />
-                            <div class="min-w-0 space-y-1">
-                              <div class="flex items-center gap-2">
-                                <p class="text-sm leading-5">{{ otgCheckMessage(item) }}</p>
-                                <span class="text-[11px] text-muted-foreground shrink-0">{{
-                                  otgCheckStatusText(item.level)
-                                }}</span>
-                              </div>
-                              <div
-                                class="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-muted-foreground"
-                              >
-                                <span v-if="item.hint">{{ otgCheckHint(item) }}</span>
-                                <code v-if="item.path" class="font-mono break-all">{{
-                                  item.path
-                                }}</code>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                      <div
-                        v-else
-                        class="border-t bg-muted/20 px-4 py-3 text-xs text-muted-foreground"
-                      >
-                        {{ t('settings.otgSelfCheck.notRun') }}
-                      </div>
-                    </details>
-                  </div>
-                </template>
-                <p v-else-if="otgSelfCheckLoading" class="text-xs text-muted-foreground">
-                  {{ t('common.loading') }}
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card :class="{ 'settings-wide': videoEncoderSelfCheckResult }">
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.encoderSelfCheck.desc')">{{
-                  t('settings.encoderSelfCheck.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    :disabled="videoEncoderSelfCheckLoading"
-                    :class="[
-                      'transition-all duration-150 active:scale-95 active:brightness-95',
-                      videoEncoderRunButtonPressed ? 'scale-95 brightness-95' : '',
-                    ]"
-                    @click="onRunVideoEncoderSelfCheckClick"
-                  >
-                    <RefreshCw
-                      class="size-4 mr-2"
-                      :class="{ 'animate-spin': videoEncoderSelfCheckLoading }"
-                    />
-                    {{ t('settings.encoderSelfCheck.run') }}
-                  </Button>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-3">
-                <p v-if="videoEncoderSelfCheckError" class="text-xs text-destructive">
-                  {{ videoEncoderSelfCheckError }}
-                </p>
-
-                <template v-if="videoEncoderSelfCheckResult">
-                  <div class="text-sm">
-                    {{ t('settings.encoderSelfCheck.currentHardwareEncoder') }}：{{
-                      currentHardwareEncoderText
-                    }}
-                  </div>
-
-                  <div class="rounded-md border bg-card">
-                    <Table class="table-fixed">
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead class="w-[18%] px-2">{{
-                            t('settings.encoderSelfCheck.resolution')
-                          }}</TableHead>
-                          <TableHead
-                            v-for="codec in videoEncoderSelfCheckResult.codecs"
-                            :key="codec.id"
-                            class="w-[20.5%] px-2 text-center"
-                          >
-                            {{ videoEncoderCodecLabel(codec.id, codec.name) }}
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        <TableRow
-                          v-for="row in videoEncoderSelfCheckResult.rows"
-                          :key="row.resolution_id"
-                        >
-                          <TableCell class="px-2 py-3 align-middle">
-                            <div class="font-medium">{{ row.resolution_label }}</div>
-                          </TableCell>
-                          <TableCell
-                            v-for="codec in videoEncoderSelfCheckResult.codecs"
-                            :key="`${row.resolution_id}-${codec.id}`"
-                            class="px-2 py-3 align-middle"
-                          >
-                            <div
-                              class="flex flex-col items-center justify-center gap-1"
-                              :class="videoEncoderCellClass(videoEncoderCell(row, codec.id)?.ok)"
-                            >
-                              <div class="text-lg leading-none font-semibold">
-                                {{ videoEncoderCellSymbol(videoEncoderCell(row, codec.id)?.ok) }}
-                              </div>
-                              <div class="text-[11px] leading-4 text-foreground/70">
-                                {{ videoEncoderCellTime(videoEncoderCell(row, codec.id)) }}
-                              </div>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      </TableBody>
-                    </Table>
-                  </div>
-                </template>
-                <p v-else-if="videoEncoderSelfCheckLoading" class="text-xs text-muted-foreground">
-                  {{ t('common.loading') }}
-                </p>
-              </CardContent>
-            </Card>
-          </div>
+          <DeviceDiagnosticsSettings :active="activeSection === 'environment'" :hid-backend="config.hid_backend" />
 
           <div v-show="activeSection === 'other'" class="space-y-4">
             <SystemDeviceControls />
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.watchdog.description')">{{
-                  t('settings.watchdog.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <Button
-                    :disabled="
-                      watchdogLoading ||
-                      !watchdogStatus ||
-                      (!watchdogStatus.supported && !watchdogStatus.enabled)
-                    "
-                    @click="updateWatchdog(watchdogDraft)"
-                    ><Loader2 v-if="watchdogLoading" class="size-4 animate-spin" /><Save
-                      v-else
-                      class="size-4"
-                    />{{ t('common.save') }}</Button
-                  >
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-toggle">
-                  <Label for="watchdog-enabled">{{ t('settingsUi.watchdogAutoReset') }}</Label
-                  ><Switch
-                    id="watchdog-enabled"
-                    v-model="watchdogDraft"
-                    :disabled="
-                      watchdogLoading ||
-                      !watchdogStatus ||
-                      (!watchdogStatus.supported && !watchdogStatus.enabled)
-                    "
-                  />
-                </div>
-                <p
-                  v-if="watchdogError || watchdogDisplayReason"
-                  class="text-sm"
-                  :class="
-                    watchdogStatusKey === 'error' || watchdogError
-                      ? 'text-destructive'
-                      : 'text-muted-foreground'
-                  "
-                >
-                  {{ watchdogError || watchdogDisplayReason }}
-                </p>
-              </CardContent>
-            </Card>
+            <WatchdogControl :active="activeSection === 'other'" />
 
-            <Card v-if="usbResetSupported">
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('settings.usbDevices.desc')">{{
-                  t('settings.usbDevices.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    :disabled="usbDevicesLoading"
-                    @click="fetchUsbDevices()"
-                  >
-                    <RefreshCw class="size-4 mr-2" :class="{ 'animate-spin': usbDevicesLoading }" />
-                    {{ t('settings.usbDevices.refresh') }}
-                  </Button>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-3">
-                <p v-if="usbDevicesError" class="text-xs text-destructive">
-                  {{ usbDevicesError }}
-                </p>
-
-                <template v-if="usbDevices.length > 0">
-                  <div class="rounded-md border overflow-hidden">
-                    <Table class="min-w-[540px]">
-                      <TableHeader>
-                        <TableRow class="bg-muted/40 hover:bg-muted/40">
-                          <TableHead>{{ t('settings.usbDevices.colDevice') }}</TableHead>
-                          <TableHead>VID:PID</TableHead>
-                          <TableHead>{{ t('settings.usbDevices.colSpeed') }}</TableHead>
-                          <TableHead>{{ t('settings.usbDevices.colVideo') }}</TableHead>
-                          <TableHead class="text-right">{{
-                            t('settings.usbDevices.colAction')
-                          }}</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        <TableRow v-for="dev in usbDevices" :key="`${dev.bus_num}-${dev.dev_num}`">
-                          <TableCell>
-                            <div
-                              class="font-medium truncate max-w-[180px]"
-                              :title="
-                                dev.product ||
-                                dev.manufacturer ||
-                                `${dev.id_vendor}:${dev.id_product}`
-                              "
-                            >
-                              {{
-                                dev.product ||
-                                dev.manufacturer ||
-                                `${dev.id_vendor}:${dev.id_product}`
-                              }}
-                            </div>
-                          </TableCell>
-                          <TableCell class="font-mono text-xs"
-                            >{{ dev.id_vendor }}:{{ dev.id_product }}</TableCell
-                          >
-                          <TableCell class="text-xs">{{ usbSpeedLabel(dev.speed) }}</TableCell>
-                          <TableCell class="text-xs">
-                            <code v-if="dev.video_device">{{ dev.video_device }}</code>
-                            <span v-else class="text-muted-foreground">-</span>
-                          </TableCell>
-                          <TableCell class="text-right">
-                            <Button
-                              v-if="dev.authorized != null"
-                              variant="outline"
-                              size="sm"
-                              class="text-xs"
-                              :disabled="usbResetLoading"
-                              @click="usbResetTarget = dev"
-                            >
-                              {{ t('settings.usbDevices.reset') }}
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      </TableBody>
-                    </Table>
-                  </div>
-                </template>
-                <Skeleton v-else-if="usbDevicesLoading" class="h-24 w-full" />
-                <Empty v-else class="py-6">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon"><Monitor /></EmptyMedia>
-                    <EmptyDescription>{{ t('settings.usbDevices.noDevices') }}</EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              </CardContent>
-            </Card>
-
-            <!-- USB Reset Confirmation Dialog -->
-            <AlertDialog v-if="usbResetSupported" :open="usbResetTarget != null">
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{{
-                    t('settings.usbDevices.resetConfirmTitle')
-                  }}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {{
-                      t('settings.usbDevices.resetConfirmDesc', {
-                        device:
-                          usbResetTarget?.product ||
-                          `${usbResetTarget?.id_vendor}:${usbResetTarget?.id_product}`,
-                      })
-                    }}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel @click="usbResetTarget = null">{{
-                    t('common.cancel')
-                  }}</AlertDialogCancel>
-                  <AlertDialogAction
-                    :disabled="usbResetLoading"
-                    class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    @click="confirmUsbReset()"
-                  >
-                    {{ t('settings.usbDevices.resetAction') }}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            <UsbDevicesCard :active="activeSection === 'other'" />
           </div>
           <div v-show="activeSection === 'network'" class="space-y-4">
             <!-- Auto-restart: restarting progress -->
@@ -4157,11 +2412,17 @@ watch(isWindows, () => {
                 </div></CardHeader
               >
               <CardContent class="space-y-4">
-                <!-- Active custom cert notice -->
-                <Alert v-if="webServerConfig.has_custom_cert" variant="success">
-                  <Check />
+                <Alert
+                  v-if="webServerConfig.has_custom_cert"
+                  :variant="savedCertificate ? 'success' : 'warning'"
+                  class="items-center [&>svg]:translate-y-0"
+                >
+                  <Check v-if="savedCertificate" />
+                  <AlertTriangle v-else />
                   <AlertDescription class="flex items-center justify-between gap-3">
-                    <span>{{ t('settings.sslCertActive') }}</span>
+                    <span>{{
+                      t(savedCertificate ? 'settings.sslCertConfigured' : 'settings.sslCertUnavailable')
+                    }}</span>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -4178,6 +2439,42 @@ watch(isWindows, () => {
                     </Button>
                   </AlertDescription>
                 </Alert>
+
+                <div v-if="savedCertificate" class="space-y-3 rounded-md border bg-muted/40 p-3">
+                  <h3 class="text-sm font-medium">{{ t('settings.sslCertDetails') }}</h3>
+                  <dl
+                    class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm [&>dt]:text-muted-foreground [&>dd]:wrap-break-word"
+                  >
+                    <dt>{{ t('settings.sslCertSubject') }}</dt>
+                    <dd>{{ savedCertificate.subject || '—' }}</dd>
+                    <dt>{{ t('settings.sslCertIssuer') }}</dt>
+                    <dd>{{ savedCertificate.issuer || '—' }}</dd>
+                    <dt>{{ t('settings.sslCertValidity') }}</dt>
+                    <dd class="space-y-1">
+                      <div>
+                        <time :datetime="savedCertificate.not_before">{{
+                          certificateDateFormatter.format(Date.parse(savedCertificate.not_before))
+                        }}</time>
+                        –
+                        <time :datetime="savedCertificate.not_after">{{
+                          certificateDateFormatter.format(Date.parse(savedCertificate.not_after))
+                        }}</time>
+                      </div>
+                      <div
+                        v-if="certificateValidity"
+                        :class="certificateValidity.warning ? 'text-warning' : 'text-muted-foreground'"
+                      >
+                        {{ certificateValidity.label }}
+                      </div>
+                    </dd>
+                    <dt>{{ t('settings.sslCertNames') }}</dt>
+                    <dd>{{ savedCertificate.names.join(', ') || '—' }}</dd>
+                    <dt>{{ t('settings.sslCertPrivateKey') }}</dt>
+                    <dd :class="savedCertificate.key_matches ? 'text-success' : 'text-warning'">
+                      {{ certificateKeyStatus }}
+                    </dd>
+                  </dl>
+                </div>
 
                 <!-- Certificate textarea -->
                 <div class="settings-field space-y-2">
@@ -4764,1396 +3061,8 @@ watch(isWindows, () => {
             </Card>
           </div>
 
-          <!-- Remote Access Section -->
-          <div v-show="activeSection === 'ext-remote-access'" class="settings-section-services">
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.gostc.desc')">{{
-                  t('extensions.gostc.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-service-actions" v-if="extensions?.gostc?.available">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.gostc.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !!gostcValidationMessage ||
-                        isExtRunning(extensions?.gostc?.status) ||
-                        extensionBusy.gostc
-                      "
-                      size="sm"
-                      @click="startExtension('gostc')"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.gostc.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !isExtRunning(extensions?.gostc?.status) ||
-                        extensionBusy.gostc
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopExtension('gostc')"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action" v-if="extensions?.gostc?.available">
-                    <Button
-                      :disabled="
-                        loading ||
-                        isExtRunning(extensions?.gostc?.status) ||
-                        extensionBusy.gostc
-                      "
-                      @click="saveExtensionConfig('gostc')"
-                    >
-                      <Loader2 v-if="extensionBusy.gostc" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div
-                  v-if="!extensions?.gostc?.available"
-                  class="text-sm text-muted-foreground bg-muted p-3 rounded-md"
-                >
-                  {{
-                    t('extensions.binaryNotFound', {
-                      path: isWindows ? 'gostc.exe' : '/usr/bin/gostc',
-                    })
-                  }}
-                </div>
-                <template v-else>
-                  <!-- Status and controls -->
-
-                  <!-- Config -->
-                  <div class="settings-field-list grid gap-4">
-                    <div class="settings-toggle flex items-center justify-between">
-                      <Label>{{ t('extensions.autoStart') }}</Label>
-                      <Switch
-                        v-model="extConfig.gostc.enabled"
-                        :disabled="isExtRunning(extensions?.gostc?.status)"
-                      />
-                    </div>
-                    <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                      <Label class="sm:text-right">{{ t('extensions.gostc.addr') }}</Label>
-                      <div class="sm:col-span-3 space-y-1">
-                        <Input
-                          v-model="extConfig.gostc.addr"
-                          type="text"
-                          autocomplete="off"
-                          :placeholder="t('extensions.gostc.addrPlaceholder')"
-                          :disabled="isExtRunning(extensions?.gostc?.status)"
-                        />
-                        <p
-                          v-if="extConfig.gostc.enabled && !extConfig.gostc.addr.trim()"
-                          class="text-xs text-destructive"
-                        >
-                          {{ t('extensions.gostc.addrRequired') }}
-                        </p>
-                      </div>
-                    </div>
-                    <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                      <Label class="sm:text-right">{{ t('extensions.gostc.key') }}</Label>
-                      <div class="sm:col-span-3 space-y-1">
-                        <Input
-                          v-model="extConfig.gostc.key"
-                          type="password"
-                          autocomplete="off"
-                          :placeholder="t('extensions.gostc.keyPlaceholder')"
-                          :disabled="isExtRunning(extensions?.gostc?.status)"
-                        />
-                        <p
-                          v-if="extConfig.gostc.enabled && !extConfig.gostc.key"
-                          class="text-xs text-destructive"
-                        >
-                          {{ t('extensions.gostc.keyRequired') }}
-                        </p>
-                      </div>
-                    </div>
-                    <div class="settings-toggle flex items-center justify-between">
-                      <Label>{{ t('extensions.gostc.tls') }}</Label>
-                      <Switch
-                        v-model="extConfig.gostc.tls"
-                        :disabled="isExtRunning(extensions?.gostc?.status)"
-                      />
-                    </div>
-                  </div>
-                  <!-- Logs -->
-                  <div class="space-y-2">
-                    <Collapsible
-                      v-model:open="showLogs.gostc"
-                      @update:open="(open) => open && refreshExtensionLogs('gostc')"
-                    >
-                      <CollapsibleTrigger as-child
-                        ><Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          class="gap-2 text-muted-foreground"
-                          ><ChevronRight
-                            :class="[
-                              'size-4 transition-transform',
-                              showLogs.gostc ? 'rotate-90' : '',
-                            ]"
-                          />{{ t('extensions.viewLogs') }}</Button
-                        ></CollapsibleTrigger
-                      >
-                      <CollapsibleContent class="space-y-2 pt-2">
-                        <pre
-                          class="p-3 bg-muted rounded-md text-xs max-h-48 overflow-auto font-mono"
-                          >{{
-                            (extensionLogs.gostc || []).join('\n') || t('extensions.noLogs')
-                          }}</pre
-                        >
-                        <Button variant="ghost" size="sm" @click="refreshExtensionLogs('gostc')">
-                          <RefreshCw class="size-3 mr-1" />
-                          {{ t('common.refresh') }}
-                        </Button>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </div>
-                </template>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.easyfrp.desc')">{{
-                  t('extensions.easyfrp.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-service-actions" v-if="extensions?.easyfrp?.available">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.easyfrp.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !!easyfrpValidationMessage ||
-                        isExtRunning(extensions?.easyfrp?.status) ||
-                        extensionBusy.easyfrp
-                      "
-                      size="sm"
-                      @click="startExtension('easyfrp')"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.easyfrp.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !isExtRunning(extensions?.easyfrp?.status) ||
-                        extensionBusy.easyfrp
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopExtension('easyfrp')"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action" v-if="extensions?.easyfrp?.available">
-                    <Button
-                      :disabled="
-                        loading ||
-                        isExtRunning(extensions?.easyfrp?.status) ||
-                        extensionBusy.easyfrp
-                      "
-                      @click="saveExtensionConfig('easyfrp')"
-                    >
-                      <Loader2 v-if="extensionBusy.easyfrp" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div
-                  v-if="!extensions?.easyfrp?.available"
-                  class="text-sm text-muted-foreground bg-muted p-3 rounded-md"
-                >
-                  {{
-                    t('extensions.binaryNotFound', {
-                      path: isWindows ? 'easyfrpc.exe' : '/usr/bin/easyfrpc',
-                    })
-                  }}
-                </div>
-                <template v-else>
-                  <!-- Status and controls -->
-
-                  <!-- Config -->
-                  <div class="settings-field-list grid gap-4">
-                    <div class="settings-toggle flex items-center justify-between">
-                      <Label>{{ t('extensions.autoStart') }}</Label>
-                      <Switch
-                        v-model="extConfig.easyfrp.enabled"
-                        :disabled="isExtRunning(extensions?.easyfrp?.status)"
-                      />
-                    </div>
-                    <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                      <Label class="sm:text-right">{{ t('extensions.easyfrp.urls') }}</Label>
-                      <div class="sm:col-span-3 space-y-1">
-                        <Textarea
-                          v-model="easyfrpUrlsText"
-                          :rows="3"
-                          autocomplete="off"
-                          :spellcheck="false"
-                          :placeholder="t('extensions.easyfrp.urlsPlaceholder')"
-                          :disabled="isExtRunning(extensions?.easyfrp?.status)"
-                        />
-                        <p class="text-xs text-muted-foreground">
-                          {{ t('extensions.easyfrp.urlsHint') }}
-                        </p>
-                        <p
-                          v-if="extConfig.easyfrp.enabled && easyfrpValidationMessage"
-                          class="text-xs text-destructive"
-                        >
-                          {{ easyfrpValidationMessage }}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                  <!-- Logs -->
-                  <div class="space-y-2">
-                    <Collapsible
-                      v-model:open="showLogs.easyfrp"
-                      @update:open="(open) => open && refreshExtensionLogs('easyfrp')"
-                    >
-                      <CollapsibleTrigger as-child
-                        ><Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          class="gap-2 text-muted-foreground"
-                          ><ChevronRight
-                            :class="[
-                              'size-4 transition-transform',
-                              showLogs.easyfrp ? 'rotate-90' : '',
-                            ]"
-                          />{{ t('extensions.viewLogs') }}</Button
-                        ></CollapsibleTrigger
-                      >
-                      <CollapsibleContent class="space-y-2 pt-2">
-                        <pre
-                          class="p-3 bg-muted rounded-md text-xs max-h-48 overflow-auto font-mono"
-                          >{{
-                            (extensionLogs.easyfrp || []).join('\n') || t('extensions.noLogs')
-                          }}</pre
-                        >
-                        <Button variant="ghost" size="sm" @click="refreshExtensionLogs('easyfrp')">
-                          <RefreshCw class="size-3 mr-1" />
-                          {{ t('common.refresh') }}
-                        </Button>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </div>
-                </template>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.easytier.desc')">{{
-                  t('extensions.easytier.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-service-actions" v-if="extensions?.easytier?.available">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.easytier.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !!easytierValidationMessage ||
-                        isExtRunning(extensions?.easytier?.status) ||
-                        extensionBusy.easytier
-                      "
-                      size="sm"
-                      @click="startExtension('easytier')"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.easytier.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !isExtRunning(extensions?.easytier?.status) ||
-                        extensionBusy.easytier
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopExtension('easytier')"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action" v-if="extensions?.easytier?.available">
-                    <Button
-                      :disabled="
-                        loading ||
-                        isExtRunning(extensions?.easytier?.status) ||
-                        extensionBusy.easytier
-                      "
-                      @click="saveExtensionConfig('easytier')"
-                    >
-                      <Loader2 v-if="extensionBusy.easytier" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div
-                  v-if="!extensions?.easytier?.available"
-                  class="text-sm text-muted-foreground bg-muted p-3 rounded-md"
-                >
-                  {{
-                    t('extensions.binaryNotFound', {
-                      path: isWindows ? 'easytier-core.exe' : '/usr/bin/easytier-core',
-                    })
-                  }}
-                </div>
-                <template v-else>
-                  <!-- Status and controls -->
-
-                  <!-- Config -->
-                  <div class="grid gap-4">
-                    <div class="settings-toggle flex items-center justify-between">
-                      <Label>{{ t('extensions.autoStart') }}</Label>
-                      <Switch
-                        v-model="extConfig.easytier.enabled"
-                        :disabled="isExtRunning(extensions?.easytier?.status)"
-                      />
-                    </div>
-                    <ExtensionConfigModeEditor
-                      v-model:mode="extConfig.easytier.config_mode"
-                      v-model:config="extConfig.easytier.custom_toml"
-                      :disabled="isExtRunning(extensions?.easytier?.status)"
-                      :quick-label="t('extensions.easytier.quickConfig')"
-                      :full-label="t('extensions.easytier.fullConfig')"
-                      :full-config-hint="t('extensions.easytier.fullConfigHint')"
-                      :full-config-required="t('extensions.easytier.fullConfigRequired')"
-                    >
-                      <template #quick>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{
-                            t('extensions.easytier.networkName')
-                          }}</Label>
-                          <div class="sm:col-span-3 space-y-1">
-                            <Input
-                              v-model="extConfig.easytier.network_name"
-                              :disabled="isExtRunning(extensions?.easytier?.status)"
-                            />
-                            <p
-                              v-if="
-                                extConfig.easytier.enabled &&
-                                !extConfig.easytier.network_name?.trim()
-                              "
-                              class="text-xs text-destructive"
-                            >
-                              {{ t('extensions.easytier.networkNameRequired') }}
-                            </p>
-                          </div>
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{
-                            t('extensions.easytier.networkSecret')
-                          }}</Label>
-                          <Input
-                            v-model="extConfig.easytier.network_secret"
-                            type="password"
-                            autocomplete="off"
-                            class="sm:col-span-3"
-                            :disabled="isExtRunning(extensions?.easytier?.status)"
-                          />
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.easytier.peers') }}</Label>
-                          <div class="sm:col-span-3 space-y-2">
-                            <div
-                              v-for="(_, i) in extConfig.easytier.peer_urls"
-                              :key="i"
-                              class="flex gap-2"
-                            >
-                              <Input
-                                v-model="extConfig.easytier.peer_urls[i]"
-                                placeholder="tcp://1.2.3.4:11010"
-                                :disabled="isExtRunning(extensions?.easytier?.status)"
-                              />
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                :aria-label="t('common.delete')"
-                                @click="removeEasytierPeer(i)"
-                                :disabled="isExtRunning(extensions?.easytier?.status)"
-                              >
-                                <Trash2 class="size-4" />
-                              </Button>
-                            </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              @click="addEasytierPeer"
-                              :disabled="isExtRunning(extensions?.easytier?.status)"
-                            >
-                              <Plus class="size-4 mr-1" />
-                              {{ t('extensions.easytier.addPeer') }}
-                            </Button>
-                          </div>
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{
-                            t('extensions.easytier.virtualIp')
-                          }}</Label>
-                          <div class="sm:col-span-3 space-y-1">
-                            <Input
-                              v-model="extConfig.easytier.virtual_ip"
-                              placeholder="10.0.0.1/24"
-                              :disabled="isExtRunning(extensions?.easytier?.status)"
-                            />
-                          </div>
-                        </div>
-                      </template>
-                    </ExtensionConfigModeEditor>
-                  </div>
-                  <!-- Logs -->
-                  <div class="space-y-2">
-                    <Collapsible
-                      v-model:open="showLogs.easytier"
-                      @update:open="(open) => open && refreshExtensionLogs('easytier')"
-                    >
-                      <CollapsibleTrigger as-child
-                        ><Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          class="gap-2 text-muted-foreground"
-                          ><ChevronRight
-                            :class="[
-                              'size-4 transition-transform',
-                              showLogs.easytier ? 'rotate-90' : '',
-                            ]"
-                          />{{ t('extensions.viewLogs') }}</Button
-                        ></CollapsibleTrigger
-                      >
-                      <CollapsibleContent class="space-y-2 pt-2">
-                        <pre
-                          class="p-3 bg-muted rounded-md text-xs max-h-48 overflow-auto font-mono"
-                          >{{
-                            (extensionLogs.easytier || []).join('\n') || t('extensions.noLogs')
-                          }}</pre
-                        >
-                        <Button variant="ghost" size="sm" @click="refreshExtensionLogs('easytier')">
-                          <RefreshCw class="size-3 mr-1" />
-                          {{ t('common.refresh') }}
-                        </Button>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </div>
-                </template>
-              </CardContent>
-            </Card>
-            <!-- FRPC -->
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.frpc.desc')">{{
-                  t('extensions.frpc.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-service-actions" v-if="extensions?.frpc?.available">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.frpc.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !!frpcValidationMessage ||
-                        isExtRunning(extensions?.frpc?.status) ||
-                        extensionBusy.frpc
-                      "
-                      size="sm"
-                      @click="startExtension('frpc')"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.frpc.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !isExtRunning(extensions?.frpc?.status) ||
-                        extensionBusy.frpc
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopExtension('frpc')"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action" v-if="extensions?.frpc?.available">
-                    <Button
-                      :disabled="
-                        loading || isExtRunning(extensions?.frpc?.status) || extensionBusy.frpc
-                      "
-                      @click="saveExtensionConfig('frpc')"
-                    >
-                      <Loader2 v-if="extensionBusy.frpc" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div
-                  v-if="!extensions?.frpc?.available"
-                  class="text-sm text-muted-foreground bg-muted p-3 rounded-md"
-                >
-                  {{
-                    t('extensions.binaryNotFound', {
-                      path: isWindows ? 'frpc.exe' : '/usr/bin/frpc',
-                    })
-                  }}
-                </div>
-                <template v-else>
-                  <div class="grid gap-4">
-                    <div class="settings-toggle flex items-center justify-between">
-                      <Label>{{ t('extensions.autoStart') }}</Label>
-                      <Switch
-                        v-model="extConfig.frpc.enabled"
-                        :disabled="isExtRunning(extensions?.frpc?.status)"
-                      />
-                    </div>
-                    <ExtensionConfigModeEditor
-                      v-model:mode="extConfig.frpc.config_mode"
-                      v-model:config="extConfig.frpc.custom_toml"
-                      :disabled="isExtRunning(extensions?.frpc?.status)"
-                      :quick-label="t('extensions.frpc.quickConfig')"
-                      :full-label="t('extensions.frpc.fullConfig')"
-                      :full-config-hint="t('extensions.frpc.fullConfigHint')"
-                      :full-config-required="t('extensions.frpc.fullConfigRequired')"
-                    >
-                      <template #quick>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.frpc.proxyType') }}</Label>
-                          <div class="sm:col-span-3">
-                            <RadioGroup
-                              v-model="extConfig.frpc.proxy_type"
-                              class="flex flex-wrap gap-4"
-                              :disabled="isExtRunning(extensions?.frpc?.status)"
-                            >
-                              <div
-                                v-for="type in [
-                                  'tcp',
-                                  'udp',
-                                  'http',
-                                  'https',
-                                  'stcp',
-                                  'sudp',
-                                  'xtcp',
-                                ]"
-                                :key="type"
-                                class="flex items-center space-x-2"
-                              >
-                                <RadioGroupItem :value="type" :id="`frpc-${type}`" />
-                                <Label :for="`frpc-${type}`" class="cursor-pointer uppercase">{{
-                                  type
-                                }}</Label>
-                              </div>
-                            </RadioGroup>
-                          </div>
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.frpc.proxyName') }}</Label>
-                          <div class="sm:col-span-3 space-y-1">
-                            <Input
-                              v-model="extConfig.frpc.proxy_name"
-                              :placeholder="t('extensions.frpc.proxyNamePlaceholder')"
-                              :disabled="isExtRunning(extensions?.frpc?.status)"
-                            />
-                            <p
-                              v-if="extConfig.frpc.enabled && !extConfig.frpc.proxy_name?.trim()"
-                              class="text-xs text-destructive"
-                            >
-                              {{ t('extensions.frpc.proxyNameRequired') }}
-                            </p>
-                          </div>
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.frpc.serverAddr') }}</Label>
-                          <div class="sm:col-span-3 space-y-1">
-                            <Input
-                              v-model="extConfig.frpc.server_addr"
-                              :placeholder="t('extensions.frpc.serverAddrPlaceholder')"
-                              :disabled="isExtRunning(extensions?.frpc?.status)"
-                            />
-                            <p
-                              v-if="extConfig.frpc.enabled && !extConfig.frpc.server_addr?.trim()"
-                              class="text-xs text-destructive"
-                            >
-                              {{ t('extensions.frpc.serverAddrRequired') }}
-                            </p>
-                          </div>
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.frpc.serverPort') }}</Label>
-                          <Input
-                            v-model.number="extConfig.frpc.server_port"
-                            class="sm:col-span-3"
-                            type="number"
-                            min="1"
-                            max="65535"
-                            :disabled="isExtRunning(extensions?.frpc?.status)"
-                          />
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.frpc.token') }}</Label>
-                          <div class="sm:col-span-3 space-y-1">
-                            <Input
-                              v-model="extConfig.frpc.token"
-                              type="password"
-                              autocomplete="off"
-                              :disabled="isExtRunning(extensions?.frpc?.status)"
-                            />
-                            <p
-                              v-if="extConfig.frpc.enabled && !extConfig.frpc.token"
-                              class="text-xs text-destructive"
-                            >
-                              {{ t('extensions.frpc.tokenRequired') }}
-                            </p>
-                          </div>
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.frpc.localIp') }}</Label>
-                          <div class="sm:col-span-3 space-y-1">
-                            <Input
-                              v-model="extConfig.frpc.local_ip"
-                              placeholder="127.0.0.1"
-                              :disabled="isExtRunning(extensions?.frpc?.status)"
-                            />
-                            <p
-                              v-if="extConfig.frpc.enabled && !extConfig.frpc.local_ip?.trim()"
-                              class="text-xs text-destructive"
-                            >
-                              {{ t('extensions.frpc.localIpRequired') }}
-                            </p>
-                          </div>
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.frpc.localPort') }}</Label>
-                          <Input
-                            v-model.number="extConfig.frpc.local_port"
-                            class="sm:col-span-3"
-                            type="number"
-                            min="1"
-                            max="65535"
-                            :disabled="isExtRunning(extensions?.frpc?.status)"
-                          />
-                        </div>
-                        <div
-                          v-if="showFrpcRemotePort"
-                          class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center"
-                        >
-                          <Label class="sm:text-right">{{ t('extensions.frpc.remotePort') }}</Label>
-                          <div class="sm:col-span-3 space-y-1">
-                            <Input
-                              v-model.number="extConfig.frpc.remote_port"
-                              type="number"
-                              min="1"
-                              max="65535"
-                              :disabled="isExtRunning(extensions?.frpc?.status)"
-                            />
-                            <p
-                              v-if="
-                                extConfig.frpc.enabled &&
-                                frpcRemotePortRequired &&
-                                !extConfig.frpc.remote_port
-                              "
-                              class="text-xs text-destructive"
-                            >
-                              {{ t('extensions.frpc.remotePortRequired') }}
-                            </p>
-                          </div>
-                        </div>
-                        <div
-                          v-if="showFrpcCustomDomain"
-                          class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center"
-                        >
-                          <Label class="sm:text-right">{{
-                            t('extensions.frpc.customDomain')
-                          }}</Label>
-                          <Input
-                            v-model="extConfig.frpc.custom_domain"
-                            class="sm:col-span-3"
-                            :placeholder="t('extensions.frpc.customDomainPlaceholder')"
-                            :disabled="isExtRunning(extensions?.frpc?.status)"
-                          />
-                        </div>
-                        <div
-                          v-if="showFrpcSecretKey"
-                          class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center"
-                        >
-                          <Label class="sm:text-right">{{ t('extensions.frpc.secretKey') }}</Label>
-                          <Input
-                            v-model="extConfig.frpc.secret_key"
-                            class="sm:col-span-3"
-                            type="password"
-                            autocomplete="off"
-                            :disabled="isExtRunning(extensions?.frpc?.status)"
-                          />
-                        </div>
-                        <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                          <Label class="sm:text-right">{{ t('extensions.frpc.tls') }}</Label>
-                          <div class="settings-toggle sm:col-span-3">
-                            <Switch
-                              v-model="extConfig.frpc.tls"
-                              :disabled="isExtRunning(extensions?.frpc?.status)"
-                            />
-                          </div>
-                        </div>
-                      </template>
-                    </ExtensionConfigModeEditor>
-                  </div>
-                  <div class="space-y-2">
-                    <Collapsible
-                      v-model:open="showLogs.frpc"
-                      @update:open="(open) => open && refreshExtensionLogs('frpc')"
-                    >
-                      <CollapsibleTrigger as-child
-                        ><Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          class="gap-2 text-muted-foreground"
-                          ><ChevronRight
-                            :class="[
-                              'size-4 transition-transform',
-                              showLogs.frpc ? 'rotate-90' : '',
-                            ]"
-                          />{{ t('extensions.viewLogs') }}</Button
-                        ></CollapsibleTrigger
-                      >
-                      <CollapsibleContent class="space-y-2 pt-2">
-                        <pre
-                          class="p-3 bg-muted rounded-md text-xs max-h-48 overflow-auto font-mono"
-                          >{{
-                            (extensionLogs.frpc || []).join('\n') || t('extensions.noLogs')
-                          }}</pre
-                        >
-                        <Button variant="ghost" size="sm" @click="refreshExtensionLogs('frpc')">
-                          <RefreshCw class="size-3 mr-1" />
-                          {{ t('common.refresh') }}
-                        </Button>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </div>
-                </template>
-              </CardContent>
-            </Card>
-          </div>
-
-          <!-- RTSP Section -->
-          <div v-show="activeSection === 'third-party-access'" class="settings-section-services">
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.rtsp.desc')">{{
-                  t('extensions.rtsp.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    :aria-label="t('common.refresh')"
-                    @click="loadRtspConfig"
-                    :disabled="rtspLoading"
-                  >
-                    <RefreshCw :class="['size-4', rtspLoading ? 'animate-spin' : '']" />
-                  </Button>
-                  <div class="settings-service-actions">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.rtsp.title')"
-                      :disabled="
-                        rtspLoading ||
-                        rtspStatus?.service_status === 'running' ||
-                        rtspStatus?.service_status === 'starting'
-                      "
-                      size="sm"
-                      @click="startRtsp"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.rtsp.title')"
-                      :disabled="
-                        rtspLoading ||
-                        !(
-                          rtspStatus?.service_status === 'running' ||
-                          rtspStatus?.service_status === 'starting'
-                        )
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopRtsp"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action">
-                    <Button
-                      class="shrink-0"
-                      :disabled="loading || rtspLoading"
-                      @click="saveRtspConfig"
-                    >
-                      <Loader2 v-if="serviceSaving === 'rtsp'" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-field-list grid gap-4">
-                  <div class="settings-toggle flex items-center justify-between">
-                    <Label>{{ t('extensions.autoStart') }}</Label>
-                    <Switch v-model="rtspLocalConfig.enabled" />
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.rtsp.bind') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Input
-                        v-model="rtspLocalConfig.bind"
-                        placeholder="0.0.0.0 / ::"
-                        :disabled="rtspStatus?.service_status === 'running'"
-                      />
-                    </div>
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.rtsp.port') }}</Label>
-                    <Input
-                      v-model.number="rtspLocalConfig.port"
-                      class="sm:col-span-3"
-                      type="number"
-                      min="1"
-                      max="65535"
-                      :disabled="rtspStatus?.service_status === 'running'"
-                    />
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.rtsp.path') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Input
-                        v-model="rtspLocalConfig.path"
-                        :placeholder="t('extensions.rtsp.pathPlaceholder')"
-                        :disabled="rtspStatus?.service_status === 'running'"
-                      />
-                    </div>
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.rtsp.codec') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Select
-                        v-model="rtspLocalConfig.codec"
-                        :disabled="rtspStatus?.service_status === 'running'"
-                      >
-                        <SelectTrigger class="w-full"><SelectValue /></SelectTrigger>
-                        <SelectContent
-                          ><SelectItem value="h264">H.264</SelectItem
-                          ><SelectItem value="h265">H.265</SelectItem></SelectContent
-                        >
-                      </Select>
-                    </div>
-                  </div>
-                  <div class="settings-toggle flex items-center justify-between">
-                    <Label>{{ t('extensions.rtsp.allowOneClient') }}</Label>
-                    <Switch
-                      v-model="rtspLocalConfig.allow_one_client"
-                      :disabled="rtspStatus?.service_status === 'running'"
-                    />
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.rtsp.username') }}</Label>
-                    <Input
-                      v-model="rtspLocalConfig.username"
-                      class="sm:col-span-3"
-                      :placeholder="t('extensions.rtsp.usernamePlaceholder')"
-                      :disabled="rtspStatus?.service_status === 'running'"
-                    />
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.rtsp.password') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <div class="relative">
-                        <Input
-                          v-model="rtspLocalConfig.password"
-                          :type="showPasswords ? 'text' : 'password'"
-                          :placeholder="t('extensions.rtsp.passwordPlaceholder')"
-                          :disabled="rtspStatus?.service_status === 'running'"
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          class="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground"
-                          :aria-label="
-                            showPasswords
-                              ? t('extensions.rustdesk.hidePassword')
-                              : t('extensions.rustdesk.showPassword')
-                          "
-                          @click="showPasswords = !showPasswords"
-                        >
-                          <Eye v-if="!showPasswords" class="size-4" />
-                          <EyeOff v-else class="size-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-              <CardFooter class="flex items-center justify-between gap-3 border-t pt-4">
-                <div class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                  <span class="shrink-0 font-medium">{{ t('extensions.rtsp.urlPreview') }}</span>
-                  <code class="truncate font-mono">{{ rtspStreamUrl }}</code>
-                </div>
-              </CardFooter>
-            </Card>
-          </div>
-
-          <!-- VNC Section -->
-          <div v-show="activeSection === 'third-party-access'" class="settings-section-services">
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.vnc.desc')">{{
-                  t('extensions.vnc.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    :aria-label="t('common.refresh')"
-                    @click="loadVncConfig"
-                    :disabled="vncLoading"
-                  >
-                    <RefreshCw :class="['size-4', vncLoading ? 'animate-spin' : '']" />
-                  </Button>
-                  <div class="settings-service-actions">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.vnc.title')"
-                      :disabled="
-                        vncLoading ||
-                        vncStatus?.service_status === 'running' ||
-                        vncStatus?.service_status === 'starting'
-                      "
-                      size="sm"
-                      @click="startVnc"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.vnc.title')"
-                      :disabled="
-                        vncLoading ||
-                        !(
-                          vncStatus?.service_status === 'running' ||
-                          vncStatus?.service_status === 'starting'
-                        )
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopVnc"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action">
-                    <Button
-                      class="shrink-0"
-                      :disabled="loading || vncLoading"
-                      @click="saveVncConfig"
-                    >
-                      <Loader2 v-if="serviceSaving === 'vnc'" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div class="settings-field-list grid gap-4">
-                  <div class="settings-toggle flex items-center justify-between">
-                    <Label>{{ t('extensions.autoStart') }}</Label>
-                    <Switch v-model="vncLocalConfig.enabled" />
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.vnc.bind') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Input
-                        v-model="vncLocalConfig.bind"
-                        placeholder="0.0.0.0 / ::"
-                        :disabled="vncStatus?.service_status === 'running'"
-                      />
-                    </div>
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.vnc.port') }}</Label>
-                    <Input
-                      v-model.number="vncLocalConfig.port"
-                      class="sm:col-span-3"
-                      type="number"
-                      min="1"
-                      max="65535"
-                      :disabled="vncStatus?.service_status === 'running'"
-                    />
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.vnc.encoding') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Select
-                        v-model="vncLocalConfig.encoding"
-                        :disabled="vncStatus?.service_status === 'running'"
-                      >
-                        <SelectTrigger class="w-full"><SelectValue /></SelectTrigger>
-                        <SelectContent
-                          ><SelectItem value="tight_jpeg">{{
-                            t('extensions.vnc.encodingTightJpeg')
-                          }}</SelectItem
-                          ><SelectItem value="h264">{{
-                            t('extensions.vnc.encodingH264')
-                          }}</SelectItem></SelectContent
-                        >
-                      </Select>
-                    </div>
-                  </div>
-                  <div class="settings-toggle flex items-center justify-between">
-                    <Label>{{ t('extensions.vnc.allowOneClient') }}</Label>
-                    <Switch
-                      v-model="vncLocalConfig.allow_one_client"
-                      :disabled="vncStatus?.service_status === 'running'"
-                    />
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.vnc.password') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <div class="relative">
-                        <Input
-                          v-model="vncLocalConfig.password"
-                          :type="showPasswords ? 'text' : 'password'"
-                          maxlength="8"
-                          autocomplete="off"
-                          :placeholder="
-                            vncStatus?.config.has_password
-                              ? t('extensions.vnc.passwordPlaceholder')
-                              : t('extensions.vnc.passwordRequiredPlaceholder')
-                          "
-                          :disabled="vncStatus?.service_status === 'running'"
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          class="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground"
-                          :aria-label="
-                            showPasswords
-                              ? t('extensions.rustdesk.hidePassword')
-                              : t('extensions.rustdesk.showPassword')
-                          "
-                          @click="showPasswords = !showPasswords"
-                        >
-                          <Eye v-if="!showPasswords" class="size-4" />
-                          <EyeOff v-else class="size-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-              <CardFooter class="flex items-center justify-between gap-3 border-t pt-4">
-                <div class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                  <span class="shrink-0 font-medium">{{ t('extensions.vnc.urlPreview') }}</span>
-                  <code class="truncate font-mono">{{ vncStreamUrl }}</code>
-                </div>
-              </CardFooter>
-            </Card>
-          </div>
-
-          <!-- RustDesk Section -->
-          <div v-show="activeSection === 'third-party-access'" class="settings-section-services">
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.rustdesk.desc')">{{
-                  t('extensions.rustdesk.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    :aria-label="t('common.refresh')"
-                    @click="loadRustdeskConfig"
-                    :disabled="rustdeskLoading"
-                  >
-                    <RefreshCw :class="['size-4', rustdeskLoading ? 'animate-spin' : '']" />
-                  </Button>
-                  <div class="settings-service-actions">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.rustdesk.title')"
-                      :disabled="
-                        rustdeskLoading ||
-                        rustdeskStatus?.service_status === 'running' ||
-                        rustdeskStatus?.service_status === 'starting'
-                      "
-                      size="sm"
-                      @click="startRustdesk"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.rustdesk.title')"
-                      :disabled="
-                        rustdeskLoading ||
-                        !(
-                          rustdeskStatus?.service_status === 'running' ||
-                          rustdeskStatus?.service_status === 'starting'
-                        )
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopRustdesk"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action">
-                    <Button :disabled="loading || rustdeskLoading" @click="saveRustdeskConfig">
-                      <Loader2 v-if="serviceSaving === 'rustdesk'" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <!-- Status and controls -->
-
-                <!-- Config -->
-                <div class="settings-field-list grid gap-4">
-                  <div class="settings-toggle flex items-center justify-between">
-                    <Label>{{ t('extensions.autoStart') }}</Label>
-                    <Switch v-model="rustdeskLocalConfig.enabled" />
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.rustdesk.mode') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Select
-                        v-model="rustdeskLocalConfig.mode"
-                        :disabled="rustdeskStatus?.service_status === 'running'"
-                      >
-                        <SelectTrigger class="w-full"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="id">{{ t('extensions.rustdesk.modeId') }}</SelectItem>
-                          <SelectItem value="direct_ip">{{
-                            t('extensions.rustdesk.modeDirectIp')
-                          }}</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <p class="text-xs text-muted-foreground">
-                        {{
-                          rustdeskLocalConfig.mode === 'id'
-                            ? t('extensions.rustdesk.modeIdDesc')
-                            : t('extensions.rustdesk.modeDirectIpDesc')
-                        }}
-                      </p>
-                    </div>
-                  </div>
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{ t('extensions.rustdesk.codec') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Select
-                        v-model="rustdeskLocalConfig.codec"
-                        :disabled="rustdeskStatus?.service_status === 'running'"
-                      >
-                        <SelectTrigger class="w-full"><SelectValue /></SelectTrigger>
-                        <SelectContent
-                          ><SelectItem value="h264">H.264</SelectItem
-                          ><SelectItem value="h265">H.265</SelectItem></SelectContent
-                        >
-                      </Select>
-                    </div>
-                  </div>
-                  <div
-                    v-if="rustdeskLocalConfig.mode === 'id'"
-                    class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center"
-                  >
-                    <Label class="sm:text-right">{{
-                      t('extensions.rustdesk.rendezvousServer')
-                    }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Input
-                        v-model="rustdeskLocalConfig.rendezvous_server"
-                        :placeholder="t('extensions.rustdesk.rendezvousServerPlaceholder')"
-                        :disabled="rustdeskStatus?.service_status === 'running'"
-                      />
-                      <p
-                        v-if="rustdeskLocalConfig.enabled && rustdeskValidationMessage"
-                        class="text-xs text-destructive"
-                      >
-                        {{ rustdeskValidationMessage }}
-                      </p>
-                    </div>
-                  </div>
-                  <div
-                    v-if="rustdeskLocalConfig.mode === 'id'"
-                    class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center"
-                  >
-                    <Label class="sm:text-right">{{ t('extensions.rustdesk.relayServer') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Input
-                        v-model="rustdeskLocalConfig.relay_server"
-                        :placeholder="t('extensions.rustdesk.relayServerPlaceholder')"
-                        :disabled="
-                          !rustdeskLocalConfig.rendezvous_server ||
-                          rustdeskStatus?.service_status === 'running'
-                        "
-                      />
-                    </div>
-                  </div>
-                  <div
-                    v-if="rustdeskLocalConfig.mode === 'id'"
-                    class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center"
-                  >
-                    <Label class="sm:text-right">{{ t('extensions.rustdesk.relayKey') }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <div class="relative">
-                        <Input
-                          v-model="rustdeskLocalConfig.relay_key"
-                          :type="showPasswords ? 'text' : 'password'"
-                          :disabled="
-                            !rustdeskLocalConfig.rendezvous_server ||
-                            rustdeskStatus?.service_status === 'running'
-                          "
-                          maxlength="44"
-                          autocomplete="off"
-                          spellcheck="false"
-                          class="font-mono"
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          class="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground"
-                          :aria-label="
-                            showPasswords
-                              ? t('extensions.rustdesk.hidePassword')
-                              : t('extensions.rustdesk.showPassword')
-                          "
-                          @click="showPasswords = !showPasswords"
-                        >
-                          <Eye v-if="!showPasswords" class="size-4" />
-                          <EyeOff v-else class="size-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                  <div
-                    v-if="rustdeskLocalConfig.mode === 'direct_ip'"
-                    class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center"
-                  >
-                    <Label class="sm:text-right">{{
-                      t('extensions.rustdesk.directAccessPort')
-                    }}</Label>
-                    <div class="sm:col-span-3 space-y-1">
-                      <Input
-                        v-model.number="rustdeskLocalConfig.direct_access_port"
-                        type="number"
-                        min="1"
-                        max="65535"
-                        :disabled="rustdeskStatus?.service_status === 'running'"
-                      />
-                      <p v-if="rustdeskValidationMessage" class="text-xs text-destructive">
-                        {{ rustdeskValidationMessage }}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                <Separator />
-
-                <!-- Device Info -->
-                <div class="settings-field-list space-y-3">
-                  <!-- Device ID -->
-                  <div
-                    v-if="rustdeskLocalConfig.mode === 'id'"
-                    class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center"
-                  >
-                    <Label class="sm:text-right">{{ t('extensions.rustdesk.deviceId') }}</Label>
-                    <div class="sm:col-span-3 flex items-center gap-2">
-                      <code class="font-mono text-lg bg-muted px-3 py-1 rounded">{{
-                        rustdeskConfig?.device_id || '-'
-                      }}</code>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        class="size-8"
-                        :aria-label="t('extensions.rustdesk.copyId')"
-                        @click="copyToClipboard(rustdeskConfig?.device_id || '', 'id')"
-                        :disabled="!rustdeskConfig?.device_id"
-                      >
-                        <Check v-if="rustdeskCopied === 'id'" class="size-4 text-success" />
-                        <Copy v-else class="size-4" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        @click="regenerateRustdeskId"
-                        :disabled="rustdeskLoading"
-                      >
-                        <RefreshCw class="size-4 mr-1" />
-                        {{ t('extensions.rustdesk.regenerateId') }}
-                      </Button>
-                    </div>
-                  </div>
-
-                  <!-- Device Password (shown directly) -->
-                  <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                    <Label class="sm:text-right">{{
-                      t('extensions.rustdesk.devicePassword')
-                    }}</Label>
-                    <div class="sm:col-span-3 flex items-center gap-2">
-                      <code class="font-mono text-lg bg-muted px-3 py-1 rounded">{{
-                        rustdeskPassword?.device_password || '-'
-                      }}</code>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        class="size-8"
-                        :aria-label="t('extensions.rustdesk.copyPassword')"
-                        @click="
-                          copyToClipboard(rustdeskPassword?.device_password || '', 'password')
-                        "
-                        :disabled="!rustdeskPassword?.device_password"
-                      >
-                        <Check v-if="rustdeskCopied === 'password'" class="size-4 text-success" />
-                        <Copy v-else class="size-4" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        @click="regenerateRustdeskPassword"
-                        :disabled="rustdeskLoading"
-                      >
-                        <RefreshCw class="size-4 mr-1" />
-                        {{ t('extensions.rustdesk.regeneratePassword') }}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
+          <div v-if="activeSection === 'plugin-management'" class="settings-section-services">
+            <PluginManagement />
           </div>
 
           <!-- Redfish Section -->
@@ -6212,7 +3121,7 @@ watch(isWindows, () => {
               </AlertDescription>
             </Alert>
 
-            <Card>
+            <Card v-if="hasFeature('redfish')">
               <CardHeader class="settings-card-heading"
                 ><CardTitle :help="t('settings.redfishDesc')">{{
                   t('settings.redfishTitle')
@@ -6256,111 +3165,7 @@ watch(isWindows, () => {
           <!-- About: usage, host identity and one upgrade card. -->
           <div v-show="activeSection === 'about'" class="space-y-4">
             <AboutSystemCards :active="activeSection === 'about'" />
-            <Card class="update-card">
-              <CardHeader
-                ><CardTitle :help="t('settings.onlineUpgradeDesc')">{{
-                  t('settings.onlineUpgrade')
-                }}</CardTitle></CardHeader
-              >
-              <CardContent class="space-y-5">
-                <div class="settings-field">
-                  <Label>{{ t('settings.updateChannel') }}</Label
-                  ><Select v-model="updateChannel" :disabled="updateRunning"
-                    ><SelectTrigger class="w-full"><SelectValue /></SelectTrigger
-                    ><SelectContent
-                      ><SelectItem value="stable">Stable</SelectItem
-                      ><SelectItem value="beta">Beta</SelectItem></SelectContent
-                    ></Select
-                  >
-                </div>
-                <div class="settings-field">
-                  <Label>{{ t('settings.latestVersion') }}</Label>
-                  <div class="flex min-w-0 items-center justify-between gap-4">
-                    <span class="text-sm text-muted-foreground">{{
-                      updateOverview?.latest_version || t('common.unknown')
-                    }}</span
-                    ><Button
-                      variant="outline"
-                      :disabled="updateRunning || updateLoading"
-                      @click="loadUpdateOverview"
-                      ><RefreshCw class="size-4" :class="{ 'animate-spin': updateLoading }" />{{
-                        t('settingsUi.checkUpdates')
-                      }}</Button
-                    >
-                  </div>
-                </div>
-                <div
-                  v-if="
-                    updateRunning ||
-                    updateStatus?.phase === 'failed' ||
-                    updateStatus?.phase === 'success'
-                  "
-                  class="space-y-2"
-                  role="status"
-                >
-                  <p class="text-sm">{{ updateStatusBadgeText() }}</p>
-                  <div class="h-2 overflow-hidden rounded bg-muted">
-                    <div
-                      class="h-full bg-primary transition-all"
-                      :style="{
-                        width: `${Math.max(0, Math.min(100, updateStatus?.progress || 0))}%`,
-                      }"
-                    />
-                  </div>
-                  <p v-if="updateStatus?.last_error" class="text-sm text-destructive">
-                    {{ updateStatus.last_error }}
-                  </p>
-                </div>
-                <section class="update-release-notes">
-                  <div class="flex items-center justify-between gap-4">
-                    <h3 class="text-sm font-semibold">{{ t('settings.releaseNotes') }}</h3>
-                    <a
-                      href="https://github.com/mofeng-git/One-KVM/releases"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:underline"
-                      >{{ t('settingsUi.project') }}<ExternalLink class="size-3.5"
-                    /></a>
-                  </div>
-                  <p v-if="updateLoading" class="text-sm text-muted-foreground">
-                    {{ t('common.loading') }}
-                  </p>
-                  <p
-                    v-else-if="!updateOverview?.notes_between?.length"
-                    class="text-sm text-muted-foreground"
-                  >
-                    {{ t('settings.noUpdates') }}
-                  </p>
-                  <div v-else class="max-h-80 space-y-4 overflow-y-auto">
-                    <article
-                      v-for="item in updateOverview.notes_between"
-                      :key="item.version"
-                      class="space-y-2 border-b pb-4 last:border-0"
-                    >
-                      <div class="flex items-center justify-between gap-4">
-                        <span class="text-sm font-medium">v{{ item.version }}</span
-                        ><span class="text-sm text-muted-foreground">{{ item.published_at }}</span>
-                      </div>
-                      <ul class="list-disc space-y-1 pl-5 text-sm">
-                        <li v-for="(note, idx) in item.notes" :key="idx">{{ note }}</li>
-                      </ul>
-                    </article>
-                  </div>
-                </section>
-                <p v-if="!onlineUpgradeSupported" class="text-sm text-muted-foreground">
-                  {{ t('settings.onlineUpgradeUnsupported') }}
-                </p>
-              </CardContent>
-              <CardFooter v-if="onlineUpgradeSupported" class="justify-end border-t"
-                ><Button
-                  :disabled="updateRunning || !updateOverview?.upgrade_available"
-                  @click="startOnlineUpgrade"
-                  ><RefreshCw v-if="updateRunning" class="size-4 animate-spin" />{{
-                    t('settings.startUpgrade')
-                  }}</Button
-                ></CardFooter
-              >
-            </Card>
+            <UpdateSettingsCard v-if="activeSection === 'about'" />
           </div>
         </div>
       </SidebarInset>
