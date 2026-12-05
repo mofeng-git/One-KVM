@@ -18,8 +18,17 @@ use v4l2r::{Format, PixelFormat, PlaneLayout, QueueType};
 use crate::error::{AppError, Result};
 use crate::video::format::Resolution;
 
-const RAW_FORMATS: [[u8; 4]; 7] = [
-    *b"NV12", *b"NM12", *b"YU12", *b"YM12", *b"NV21", *b"NM21", *b"YV12",
+// Meson8b VDEC1 planar YUV420 with each eight-byte group reversed.
+const MESON_YUV420M_SWAP64: &[u8; 4] = b"AM12";
+const RAW_FORMATS: [[u8; 4]; 8] = [
+    *b"NV12",
+    *b"NM12",
+    *b"YU12",
+    *b"YM12",
+    *b"NV21",
+    *b"NM21",
+    *b"YV12",
+    *MESON_YUV420M_SWAP64,
 ];
 const MESON_VDEC_CARD: &str = "meson-video-decoder";
 const MESON_VDEC_BUFFERS: usize = 4;
@@ -203,7 +212,8 @@ impl MjpegV4l2Decoder {
     }
 
     pub(super) fn dma_format(&self) -> Option<&Format> {
-        (self.output_format.pixelformat == b"YM12".into()
+        ((self.output_format.pixelformat == b"YM12".into()
+            || self.output_format.pixelformat == MESON_YUV420M_SWAP64.into())
             && self.output.kind == QueueType::VideoCaptureMplane
             && self.output.buffers.len() == MESON_VDEC_BUFFERS
             && self.output_format.plane_fmt.len() == 3)
@@ -381,6 +391,29 @@ fn copy_nv12(
 
     nv12.resize(width * height * 3 / 2, 0);
     let (luma, chroma) = nv12.split_at_mut(width * height);
+    if format.pixelformat == MESON_YUV420M_SWAP64.into() {
+        let ([u, v], [u_stride, v_stride]) = (rest, strides) else {
+            return Err(layout());
+        };
+        validate_plane(first, *y_stride, width.next_multiple_of(8), height)?;
+        validate_plane(u, *u_stride, (width / 2).next_multiple_of(8), height / 2)?;
+        validate_plane(v, *v_stride, (width / 2).next_multiple_of(8), height / 2)?;
+        for (source, target) in first.chunks(*y_stride).zip(luma.chunks_exact_mut(width)) {
+            for (x, value) in target.iter_mut().enumerate() {
+                *value = source[x ^ 7];
+            }
+        }
+        for ((u, v), target) in u
+            .chunks(*u_stride)
+            .zip(v.chunks(*v_stride))
+            .zip(chroma.chunks_exact_mut(width))
+        {
+            for (x, pair) in target.chunks_exact_mut(2).enumerate() {
+                pair.copy_from_slice(&[u[x ^ 7], v[x ^ 7]]);
+            }
+        }
+        return Ok(());
+    }
     let planar = [b"YU12", b"YM12", b"YV12"]
         .iter()
         .any(|fourcc| format.pixelformat == (*fourcc).into());
@@ -617,6 +650,32 @@ mod tests {
             copy_nv12(&format, resolution, planes, &mut nv12).unwrap();
             assert_eq!(nv12, [1, 2, 3, 4, 5, 6]);
         }
+    }
+
+    #[test]
+    fn copies_meson8b_native_byte_order_with_cropped_rows() {
+        let format = Format {
+            width: 16,
+            height: 2,
+            pixelformat: MESON_YUV420M_SWAP64.into(),
+            plane_fmt: [16, 8, 8]
+                .map(|bytesperline| PlaneLayout {
+                    bytesperline,
+                    sizeimage: 0,
+                })
+                .to_vec(),
+        };
+        let mut y = [0; 32];
+        y[..8].copy_from_slice(&[8, 7, 6, 5, 4, 3, 2, 1]);
+        y[16..24].copy_from_slice(&[18, 17, 16, 15, 14, 13, 12, 11]);
+        let u = [0, 0, 0, 0, 0, 0, 22, 21];
+        let v = [0, 0, 0, 0, 0, 0, 32, 31];
+        let resolution = Resolution::new(4, 2);
+        let mut nv12 = Vec::new();
+
+        copy_nv12(&format, resolution, &[&y, &u, &v], &mut nv12).unwrap();
+        assert_eq!(nv12, [1, 2, 3, 4, 11, 12, 13, 14, 21, 31, 22, 32]);
+        assert!(copy_nv12(&format, resolution, &[&y, &u[..7], &v], &mut nv12).is_err());
     }
 
     #[test]
