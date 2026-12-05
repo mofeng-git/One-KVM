@@ -117,6 +117,7 @@ const webrtcVideoRef = ref<HTMLVideoElement | null>(null)
 const h264CanvasRef = ref<HTMLCanvasElement | null>(null)
 const preferDirectH264 = ref(localStorage.getItem('h264Transport') === 'websocket')
 const useDirectH264 = computed(() => videoMode.value === 'h264' && preferDirectH264.value && isWebCodecsAvailable())
+const useWebRtcHid = computed(() => videoMode.value !== 'mjpeg' && !useDirectH264.value)
 const h264Direct = useH264Direct(h264CanvasRef)
 const videoContainerRef = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
@@ -365,7 +366,7 @@ const videoDetails = computed<StatusDetail[]>(() => {
 })
 
 const hidStatus = computed(() => getHidStatus(systemStore.hid, {
-  useWebRtc: videoMode.value !== 'mjpeg' && !useDirectH264.value,
+  useWebRtc: useWebRtcHid.value,
   dataChannelReady: webrtc.dataChannelReady.value,
   rtcConnecting: webrtc.isConnecting.value,
   rtcConnected: webrtc.isConnected.value,
@@ -476,7 +477,7 @@ const hidDetails = computed<StatusDetail[]>(() => {
 
   let channelValue: string
   let channelStatus: StatusDetail['status']
-  if (videoMode.value !== 'mjpeg') {
+  if (useWebRtcHid.value) {
     if (webrtc.dataChannelReady.value) {
       channelValue = 'DataChannel (WebRTC)'
       channelStatus = 'ok'
@@ -491,7 +492,7 @@ const hidDetails = computed<StatusDetail[]>(() => {
     channelValue = 'WebSocket'
     channelStatus = hidWs.connected.value ? 'ok' : 'warning'
   }
-  if (videoMode.value === 'mjpeg' || !webrtc.dataChannelReady.value) {
+  if (!useWebRtcHid.value || !webrtc.dataChannelReady.value) {
     if (hidWs.networkError.value) {
       channelValue += ` (${t('statusCard.networkError')})`
       channelStatus = 'warning'
@@ -2093,7 +2094,7 @@ async function handleWol(mac: string) {
 }
 
 async function transmitKeyboardEvent(type: 'down' | 'up', key: CanonicalKey, modifier?: number) {
-  if (videoMode.value !== 'mjpeg') {
+  if (useWebRtcHid.value) {
     const event: HidKeyboardEvent = {
       type: type === 'down' ? 'keydown' : 'keyup',
       key,
@@ -2174,7 +2175,7 @@ async function toggleKeyboardLock(key: CanonicalKey.CapsLock | CanonicalKey.NumL
 }
 
 function sendMouseEvent(data: { type: 'move' | 'move_abs' | 'down' | 'up' | 'scroll'; x?: number; y?: number; button?: 'left' | 'right' | 'middle'; scroll?: number }) {
-  if (videoMode.value !== 'mjpeg') {
+  if (useWebRtcHid.value) {
     const event: HidMouseEvent = {
       type: data.type === 'move_abs' ? 'moveabs' : data.type,
       x: data.x,
@@ -2936,7 +2937,7 @@ function handleVisibilityChange() {
 }
 
 watch(
-  () => videoMode.value === 'mjpeg' ? hidWs.connected.value : webrtc.dataChannelReady.value,
+  () => useWebRtcHid.value ? webrtc.dataChannelReady.value : hidWs.connected.value,
   (ready, wasReady) => {
     if (ready || !wasReady) return
     resetTouchInput(false)
