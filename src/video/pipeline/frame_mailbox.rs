@@ -1,5 +1,15 @@
 use std::sync::{Condvar, Mutex};
 
+#[cfg(target_os = "linux")]
+use crate::video::codec::MjpegDmaFrame;
+use crate::video::frame::VideoFrame;
+
+pub(super) enum PipelineFrame {
+    Raw(VideoFrame),
+    #[cfg(target_os = "linux")]
+    Dma(MjpegDmaFrame),
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PublishResult {
     Published,

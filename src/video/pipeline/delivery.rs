@@ -5,12 +5,11 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
-use super::frame_mailbox::FrameMailbox;
+use super::frame_mailbox::{FrameMailbox, PipelineFrame};
 use super::EncodedVideoFrame;
-use crate::video::frame::VideoFrame;
 
 pub(super) type EncodedBatch = Arc<[Arc<EncodedVideoFrame>]>;
-pub(super) type FrameMailboxHandle = Arc<Mutex<Option<Arc<FrameMailbox<Arc<VideoFrame>>>>>>;
+pub(super) type FrameMailboxHandle = Arc<Mutex<Option<Arc<FrameMailbox<PipelineFrame>>>>>;
 
 #[derive(Default)]
 pub(super) struct DeliveryStats {

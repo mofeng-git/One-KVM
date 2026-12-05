@@ -6,6 +6,10 @@ use crate::video::codec::registry::{EncoderBackend, EncoderRegistry, VideoEncode
 use crate::video::codec::traits::EncoderConfig;
 use crate::video::codec::vp8::{VP8Config, VP8Encoder};
 use crate::video::codec::vp9::{VP9Config, VP9Encoder};
+#[cfg(target_os = "linux")]
+use crate::video::codec::{
+    meson_h264::MesonH264Encoder, mjpeg_hardware::HardwareMjpegDecoder, MjpegDmaFrame,
+};
 use crate::video::format::{PixelFormat, Resolution};
 use bytes::Bytes;
 use tracing::info;
@@ -31,6 +35,12 @@ pub(super) trait VideoEncoderTrait: Send {
     fn encode_owned_nv12(&mut self, data: Bytes, pts_ms: i64) -> Result<Vec<EncodedFrame>> {
         self.encode_raw(data.as_ref(), pts_ms)
     }
+    #[cfg(target_os = "linux")]
+    fn encode_dmabuf(&mut self, _frame: &MjpegDmaFrame, _pts_ms: i64) -> Result<Vec<EncodedFrame>> {
+        Err(AppError::VideoError(
+            "Encoder does not accept DMA-BUF planes".into(),
+        ))
+    }
     fn set_bitrate(&mut self, bitrate_kbps: u32) -> Result<()>;
     fn codec_name(&self) -> &str;
     fn request_keyframe(&mut self);
@@ -44,6 +54,74 @@ pub(super) struct EncodedFrame {
     /// back one call later than its input frame, so consumers must use this
     /// instead of the wall clock time of the current call.
     pub(super) pts: i64,
+}
+
+#[cfg(target_os = "linux")]
+impl VideoEncoderTrait for MesonH264Encoder {
+    fn encode_raw(&mut self, _data: &[u8], _pts_ms: i64) -> Result<Vec<EncodedFrame>> {
+        Err(AppError::VideoError(
+            "Meson DMA encoder requires three DMA-BUF planes".into(),
+        ))
+    }
+
+    fn encode_dmabuf(&mut self, frame: &MjpegDmaFrame, pts_ms: i64) -> Result<Vec<EncodedFrame>> {
+        let (data, keyframe) = self.encode(frame, pts_ms)?;
+        Ok(vec![EncodedFrame {
+            data,
+            key: i32::from(keyframe),
+            pts: pts_ms,
+        }])
+    }
+
+    fn set_bitrate(&mut self, _bitrate_kbps: u32) -> Result<()> {
+        // The Meson8b driver encodes with a fixed QP.
+        Ok(())
+    }
+
+    fn codec_name(&self) -> &str {
+        "h264_v4l2m2m"
+    }
+
+    fn request_keyframe(&mut self) {
+        MesonH264Encoder::request_keyframe(self);
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn prepare_meson_dma(
+    config: &SharedVideoPipelineConfig,
+    decoder: &mut HardwareMjpegDecoder,
+) -> Result<Option<EncoderThreadState>> {
+    let Some(format) = decoder.dma_format() else {
+        return Ok(None);
+    };
+    if config.output_codec != VideoEncoderType::H264 {
+        return Ok(None);
+    }
+    let registry = EncoderRegistry::global();
+    let selected = match config.encoder_backend {
+        Some(backend) => registry.encoder_with_backend(config.output_codec, backend),
+        None => registry.best_available_encoder(config.output_codec),
+    };
+    if !selected.is_some_and(|encoder| encoder.backend == EncoderBackend::V4l2m2m) {
+        return Ok(None);
+    }
+    let Some(encoder) = MesonH264Encoder::try_new(format, config.gop_size())? else {
+        return Ok(None);
+    };
+
+    decoder.enable_dmabuf()?;
+    info!("Using Meson YUV420M DMA-BUF for hardware MJPEG decode and H.264 encode");
+    Ok(Some(EncoderThreadState {
+        encoder: Some(Box::new(encoder)),
+        mjpeg_decoder: None,
+        nv12_converter: None,
+        yuv420p_converter: None,
+        encoder_needs_yuv420p: false,
+        fps: config.fps,
+        codec: config.output_codec,
+        input_format: PixelFormat::Yuv420,
+    }))
 }
 
 struct H264EncoderWrapper(H264Encoder);

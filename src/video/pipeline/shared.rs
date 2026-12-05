@@ -31,8 +31,12 @@ use super::delivery::{
     DeliveryStats, EncodedBatch, EncodedVideoFrameReceiver, FrameMailboxHandle,
     VideoFrameReservation, VideoSubscriber,
 };
-use super::encoder_state::{build_encoder_state, should_parallel_decode_mjpeg, EncoderThreadState};
-use super::frame_mailbox::{FrameMailbox, PublishResult};
+#[cfg(target_os = "linux")]
+use super::encoder_state::prepare_meson_dma;
+use super::encoder_state::{
+    build_encoder_state, should_parallel_decode_mjpeg, EncodedFrame, EncoderThreadState,
+};
+use super::frame_mailbox::{FrameMailbox, PipelineFrame, PublishResult};
 use super::mjpeg_admission::{MjpegAdmissionPolicy, MjpegAdmissionStage, MjpegDropReason};
 
 #[cfg(all(target_os = "linux", feature = "rkmpp"))]
@@ -159,7 +163,7 @@ const OUTPUT_BACKPRESSURE_GRACE_NS: u64 = 10_000_000;
 fn sustained_output_backpressure(started_ns: u64, now_ns: u64) -> bool {
     started_ns != 0 && now_ns.saturating_sub(started_ns - 1) >= OUTPUT_BACKPRESSURE_GRACE_NS
 }
-type VideoFrameMailbox = FrameMailbox<Arc<VideoFrame>>;
+type VideoFrameMailbox = FrameMailbox<PipelineFrame>;
 
 fn spawn_video_worker(
     name: &'static str,
@@ -240,14 +244,15 @@ fn spawn_mjpeg_decode_workers(
                         break;
                     }
 
-                    let frame = Arc::new(VideoFrame::from_pooled(
+                    let frame = VideoFrame::from_pooled(
                         Arc::new(FrameBuffer::new(nv12, Some(worker_buffer_pool.clone()))),
                         resolution,
                         PixelFormat::Nv12,
                         resolution.width,
                         job.sequence,
-                    ));
-                    if worker_frame_mailbox.publish(job.sequence, frame) != PublishResult::Published
+                    );
+                    if worker_frame_mailbox.publish(job.sequence, PipelineFrame::Raw(frame))
+                        != PublishResult::Published
                     {
                         worker_pipeline
                             .decoded_frames_not_encoded
@@ -329,7 +334,7 @@ impl PipelineStateNotification {
         }
     }
 
-    fn decoder_error(reason: &'static str) -> Self {
+    fn error(reason: &'static str) -> Self {
         Self {
             state: "error",
             reason: Some(reason),
@@ -1172,7 +1177,7 @@ impl SharedVideoPipeline {
             match HardwareMjpegDecoder::new(config.resolution) {
                 Ok(decoder) => Some(decoder),
                 Err(error) => {
-                    self.notify_state(PipelineStateNotification::decoder_error(
+                    self.notify_state(PipelineStateNotification::error(
                         "mjpeg_hardware_unavailable",
                     ));
                     return Err(error);
@@ -1193,7 +1198,21 @@ impl SharedVideoPipeline {
             }
             info!("MJPEG admission policy: {:?}", admission_policy);
         }
-        let mut encoder_state = build_encoder_state(&encoder_config)?;
+        #[cfg(target_os = "linux")]
+        let mut hardware_mjpeg_decoder = hardware_mjpeg_decoder;
+        #[cfg(target_os = "linux")]
+        let dma_encoder = match hardware_mjpeg_decoder.as_mut() {
+            Some(decoder) => prepare_meson_dma(&config, decoder)?,
+            None => None,
+        };
+        #[cfg(not(target_os = "linux"))]
+        let dma_encoder: Option<EncoderThreadState> = None;
+        #[cfg(target_os = "linux")]
+        let meson_dma = dma_encoder.is_some();
+        let mut encoder_state = match dma_encoder {
+            Some(encoder) => encoder,
+            None => build_encoder_state(&encoder_config)?,
+        };
         let frame_mailbox = Arc::new(VideoFrameMailbox::new());
         *self.frame_mailbox.lock() = Some(frame_mailbox.clone());
         self.mjpeg_decoded_frames.store(0, Ordering::Relaxed);
@@ -1277,7 +1296,15 @@ impl SharedVideoPipeline {
                     pipeline
                         .encoded_input_frames
                         .fetch_add(1, Ordering::Relaxed);
-                    let encode_result = pipeline.encode_frame_sync(&mut encoder_state, &frame);
+                    let encode_result = match &frame {
+                        PipelineFrame::Raw(frame) => {
+                            pipeline.encode_frame_sync(&mut encoder_state, frame)
+                        }
+                        #[cfg(target_os = "linux")]
+                        PipelineFrame::Dma(frame) => {
+                            pipeline.encode_dma_frame(&mut encoder_state, frame)
+                        }
+                    };
 
                     match encode_result {
                         Ok(encoded_frames) => {
@@ -1292,6 +1319,15 @@ impl SharedVideoPipeline {
                             pipeline.broadcast_encoded_batch(frames, reservations);
                         }
                         Err(e) => {
+                            #[cfg(target_os = "linux")]
+                            if let PipelineFrame::Dma(_) = frame {
+                                error!("Meson DMA-BUF encoder stopped: {e}");
+                                pipeline.notify_state(PipelineStateNotification::error(
+                                    "mjpeg_dma_encoder_failed",
+                                ));
+                                pipeline.running_flag.store(false, Ordering::Release);
+                                break;
+                            }
                             log_encoding_error(
                                 &encode_error_throttler,
                                 &mut suppressed_encode_errors,
@@ -1758,36 +1794,64 @@ impl SharedVideoPipeline {
                         continue;
                     }
 
-                    let (frame_data, frame_format, frame_stride) = if predecode_mjpeg {
-                        let nv12_size =
-                            resolution.width as usize * resolution.height as usize * 3 / 2;
-                        let mut nv12 = buffer_pool.take(nv12_size);
-                        let result = if let Some(hardware) = hardware_mjpeg_decoder.as_mut() {
-                            hardware.decode_into(&owned, &mut nv12)
-                        } else {
-                            software_mjpeg_decoder
-                                .as_mut()
-                                .expect("serial MJPEG decoder")
-                                .decode_into(&owned, &mut nv12)
-                        };
+                    let raw_frame = |data, format, stride| {
+                        PipelineFrame::Raw(VideoFrame::from_pooled(
+                            Arc::new(FrameBuffer::new(data, Some(buffer_pool.clone()))),
+                            resolution,
+                            format,
+                            stride,
+                            capture_sequence,
+                        ))
+                    };
+                    let frame = if predecode_mjpeg {
+                        let result = (|| {
+                            #[cfg(target_os = "linux")]
+                            if meson_dma {
+                                return hardware_mjpeg_decoder
+                                    .as_mut()
+                                    .expect("Meson MJPEG decoder")
+                                    .decode_dmabuf(&owned)
+                                    .map(PipelineFrame::Dma);
+                            }
+
+                            let nv12_size =
+                                resolution.width as usize * resolution.height as usize * 3 / 2;
+                            let mut nv12 = buffer_pool.take(nv12_size);
+                            let conversion = if let Some(hardware) = hardware_mjpeg_decoder.as_mut()
+                            {
+                                hardware.decode_into(&owned, &mut nv12)
+                            } else {
+                                software_mjpeg_decoder
+                                    .as_mut()
+                                    .expect("serial MJPEG decoder")
+                                    .decode_into(&owned, &mut nv12)
+                            };
+                            if let Err(error) = conversion {
+                                buffer_pool.put(nv12);
+                                return Err(error);
+                            }
+                            Ok(raw_frame(nv12, PixelFormat::Nv12, resolution.width))
+                        })();
                         buffer_pool.put(owned);
-                        if let Err(error) = result {
-                            buffer_pool.put(nv12);
-                            if hardware_mjpeg_decoder.is_some() {
-                                hardware_failures += 1;
-                                if hardware_failures == 3 {
-                                    error!("Hardware MJPEG decoding stopped after three failed frames: {error}");
-                                    pipeline.notify_state(PipelineStateNotification::decoder_error(
-                                        "mjpeg_hardware_failed",
-                                    ));
-                                    break;
+                        let frame = match result {
+                            Ok(frame) => frame,
+                            Err(error) => {
+                                if hardware_mjpeg_decoder.is_some() {
+                                    hardware_failures += 1;
+                                    if hardware_failures == 3 {
+                                        error!("Hardware MJPEG decoding stopped after three failed frames: {error}");
+                                        pipeline.notify_state(PipelineStateNotification::error(
+                                            "mjpeg_hardware_failed",
+                                        ));
+                                        break;
+                                    }
                                 }
+                                if capture_error_throttler.should_log("capture_mjpeg_decode") {
+                                    warn!("Dropping undecodable MJPEG frame: {error}");
+                                }
+                                continue;
                             }
-                            if capture_error_throttler.should_log("capture_mjpeg_decode") {
-                                warn!("Dropping undecodable MJPEG frame: {error}");
-                            }
-                            continue;
-                        }
+                        };
                         if let Some(hardware) = hardware_mjpeg_decoder.as_ref() {
                             if !hardware_confirmed {
                                 info!("Using {} hardware MJPEG decoder", hardware.name());
@@ -1797,17 +1861,10 @@ impl SharedVideoPipeline {
                             pipeline.notify_state(streaming);
                         }
                         pipeline.mjpeg_decoded_frames.fetch_add(1, Ordering::Relaxed);
-                        (nv12, PixelFormat::Nv12, resolution.width)
+                        frame
                     } else {
-                        (owned, pixel_format, stride)
+                        raw_frame(owned, pixel_format, stride)
                     };
-                    let frame = Arc::new(VideoFrame::from_pooled(
-                        Arc::new(FrameBuffer::new(frame_data, Some(buffer_pool.clone()))),
-                        resolution,
-                        frame_format,
-                        frame_stride,
-                        capture_sequence,
-                    ));
                     if frame_mailbox.publish(capture_sequence, frame) != PublishResult::Published
                         && predecode_mjpeg
                     {
@@ -1919,32 +1976,51 @@ impl SharedVideoPipeline {
             }
         };
 
-        match encode_result {
-            Ok(frames) => {
-                if frames.is_empty() {
-                    trace!("Encoder returned no frame ({})", codec);
-                    return Ok(Vec::new());
-                }
+        Ok(self.package_encoded_frames(fps, codec, encode_result?))
+    }
 
-                let mut encoded_frames = Vec::with_capacity(frames.len());
-                for encoded in frames {
-                    let (data, is_keyframe) =
-                        self.inspect_and_parameterize_packet(codec, encoded.data, encoded.key == 1);
-                    let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
-                    encoded_frames.push(EncodedVideoFrame {
-                        data,
-                        pts_ms: encoded.pts,
-                        is_keyframe,
-                        sequence,
-                        duration: Duration::from_millis(1000 / fps as u64),
-                        codec,
-                    });
-                }
-
-                Ok(encoded_frames)
-            }
-            Err(e) => Err(e),
+    #[cfg(target_os = "linux")]
+    fn encode_dma_frame(
+        &self,
+        state: &mut EncoderThreadState,
+        frame: &crate::video::codec::MjpegDmaFrame,
+    ) -> Result<Vec<EncodedVideoFrame>> {
+        let encoder = state
+            .encoder
+            .as_mut()
+            .ok_or_else(|| AppError::VideoError("Encoder not initialized".into()))?;
+        if self.keyframe_requested.swap(false, Ordering::AcqRel) {
+            encoder.request_keyframe();
         }
+        let frames = encoder.encode_dmabuf(frame, self.pts_ms())?;
+        Ok(self.package_encoded_frames(state.fps, state.codec, frames))
+    }
+
+    fn package_encoded_frames(
+        &self,
+        fps: u32,
+        codec: VideoEncoderType,
+        frames: Vec<EncodedFrame>,
+    ) -> Vec<EncodedVideoFrame> {
+        if frames.is_empty() {
+            trace!("Encoder returned no frame ({})", codec);
+        }
+        frames
+            .into_iter()
+            .map(|encoded| {
+                let (data, is_keyframe) =
+                    self.inspect_and_parameterize_packet(codec, encoded.data, encoded.key == 1);
+                let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
+                EncodedVideoFrame {
+                    data,
+                    pts_ms: encoded.pts,
+                    is_keyframe,
+                    sequence,
+                    duration: Duration::from_millis(1000 / fps as u64),
+                    codec,
+                }
+            })
+            .collect()
     }
 
     fn pts_ms(&self) -> i64 {
@@ -2648,8 +2724,8 @@ mod tests {
         })
     }
 
-    fn delivery_test_raw_frame(sequence: u64) -> Arc<VideoFrame> {
-        Arc::new(VideoFrame::from_pooled(
+    fn delivery_test_raw_frame(sequence: u64) -> PipelineFrame {
+        PipelineFrame::Raw(VideoFrame::from_pooled(
             Arc::new(FrameBuffer::new(vec![0; 6], None)),
             Resolution {
                 width: 2,
@@ -2725,8 +2801,13 @@ mod tests {
                 reservations
             });
             let (frame, reservations) = result.unwrap();
+            let sequence = match frame {
+                PipelineFrame::Raw(frame) => frame.sequence,
+                #[cfg(target_os = "linux")]
+                PipelineFrame::Dma(_) => panic!("expected raw frame"),
+            };
             result_sender
-                .send((frame.sequence, reservations.len()))
+                .send((sequence, reservations.len()))
                 .unwrap();
         });
         waiting_receiver

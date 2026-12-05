@@ -4,7 +4,7 @@ use crate::video::format::Resolution;
 #[cfg(all(target_os = "linux", feature = "rkmpp"))]
 use super::mjpeg_rkmpp::MjpegRkmppDecoder;
 #[cfg(target_os = "linux")]
-use super::mjpeg_v4l2::MjpegV4l2Decoder;
+use super::mjpeg_v4l2::{MjpegDmaFrame, MjpegV4l2Decoder};
 
 pub(crate) struct HardwareMjpegDecoder {
     resolution: Resolution,
@@ -80,7 +80,7 @@ impl HardwareMjpegDecoder {
         }
     }
 
-    pub(crate) fn decode_into(&mut self, jpeg: &[u8], nv12: &mut Vec<u8>) -> Result<()> {
+    fn validate_dimensions(&self, jpeg: &[u8]) -> Result<()> {
         let (width, height) = libyuv::mjpg_size(jpeg)
             .map_err(|err| AppError::VideoError(format!("Invalid MJPEG header: {err}")))?;
         if (width as u32, height as u32) != (self.resolution.width, self.resolution.height) {
@@ -88,6 +88,39 @@ impl HardwareMjpegDecoder {
                 "MJPEG dimensions {width}x{height} do not match the configured dimensions"
             )));
         }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn dma_format(&self) -> Option<&v4l2r::Format> {
+        match &self.backend {
+            Backend::Amlogic(decoder) => decoder.dma_format(),
+            #[cfg(feature = "rkmpp")]
+            Backend::Rkmpp(_) => None,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn enable_dmabuf(&mut self) -> Result<()> {
+        match &mut self.backend {
+            Backend::Amlogic(decoder) => decoder.enable_dmabuf(),
+            #[cfg(feature = "rkmpp")]
+            Backend::Rkmpp(_) => Err(AppError::VideoError("No planar DMA-BUF decoder".into())),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn decode_dmabuf(&mut self, jpeg: &[u8]) -> Result<MjpegDmaFrame> {
+        self.validate_dimensions(jpeg)?;
+        match &mut self.backend {
+            Backend::Amlogic(decoder) => decoder.decode_dmabuf(jpeg),
+            #[cfg(feature = "rkmpp")]
+            Backend::Rkmpp(_) => Err(AppError::VideoError("No planar DMA-BUF decoder".into())),
+        }
+    }
+
+    pub(crate) fn decode_into(&mut self, jpeg: &[u8], nv12: &mut Vec<u8>) -> Result<()> {
+        self.validate_dimensions(jpeg)?;
         match &mut self.backend {
             #[cfg(all(target_os = "linux", feature = "rkmpp"))]
             Backend::Rkmpp(decoder) => decoder.decode_into(jpeg, nv12),

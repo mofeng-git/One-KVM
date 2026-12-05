@@ -1,15 +1,16 @@
 //! MJPEG decoder for Amlogic kernels exposing a V4L2 memory-to-memory device.
 
 use std::fs::{self, File, OpenOptions};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 use v4l2r::ioctl::{
-    self, BufferFlags, Capabilities, Capability, FormatFlags, FormatIterator, IntoErrno,
-    MemoryConsistency, PlaneMapping, QBufPlane, QBuffer, QueryBuffer, V4l2Buffer,
+    self, BufferFlags, Capabilities, Capability, ExpbufFlags, FormatFlags, FormatIterator,
+    IntoErrno, MemoryConsistency, PlaneMapping, QBufPlane, QBuffer, QueryBuffer, V4l2Buffer,
 };
 use v4l2r::memory::{MemoryType, MmapHandle};
 use v4l2r::{Format, PixelFormat, PlaneLayout, QueueType};
@@ -32,6 +33,28 @@ pub(super) struct MjpegV4l2Decoder {
     started: bool,
     usable: bool,
     next_timestamp_us: u64,
+    exported: Option<ExportedCapture>,
+}
+
+struct ExportedCapture {
+    buffers: Vec<Arc<[OwnedFd; 3]>>,
+    recycle: mpsc::Sender<usize>,
+    released: mpsc::Receiver<usize>,
+}
+
+/// The CAPTURE slot stays dequeued until the encoder or the mailbox releases it.
+pub(crate) struct MjpegDmaFrame {
+    pub(super) planes: Arc<[OwnedFd; 3]>,
+    pub(super) lengths: [usize; 3],
+    pub(super) payloads: [u32; 3],
+    recycle: mpsc::Sender<usize>,
+    index: usize,
+}
+
+impl Drop for MjpegDmaFrame {
+    fn drop(&mut self) {
+        let _ = self.recycle.send(self.index);
+    }
 }
 
 struct Queue {
@@ -175,10 +198,94 @@ impl MjpegV4l2Decoder {
             started: false,
             usable: true,
             next_timestamp_us: 1,
+            exported: None,
         })
     }
 
+    pub(super) fn dma_format(&self) -> Option<&Format> {
+        (self.output_format.pixelformat == b"YM12".into()
+            && self.output.kind == QueueType::VideoCaptureMplane
+            && self.output.buffers.len() == MESON_VDEC_BUFFERS
+            && self.output_format.plane_fmt.len() == 3)
+            .then_some(&self.output_format)
+    }
+
+    pub(super) fn enable_dmabuf(&mut self) -> Result<()> {
+        let flags = ExpbufFlags::CLOEXEC | ExpbufFlags::RDWR;
+        let mut buffers = Vec::with_capacity(self.output.buffers.len());
+        for index in 0..self.output.buffers.len() {
+            buffers.push(Arc::new([
+                ioctl::expbuf(&self.fd, self.output.kind, index, 0, flags).map_err(video_error)?,
+                ioctl::expbuf(&self.fd, self.output.kind, index, 1, flags).map_err(video_error)?,
+                ioctl::expbuf(&self.fd, self.output.kind, index, 2, flags).map_err(video_error)?,
+            ]));
+        }
+        let (recycle, released) = mpsc::channel();
+        self.exported = Some(ExportedCapture {
+            buffers,
+            recycle,
+            released,
+        });
+        Ok(())
+    }
+
     pub(super) fn decode_into(&mut self, jpeg: &[u8], nv12: &mut Vec<u8>) -> Result<()> {
+        let (output, _) = self.decode_frame(jpeg)?;
+        let result = self.copy_nv12(&output, nv12);
+        self.recycle_capture(output.index() as usize)?;
+        result
+    }
+
+    pub(super) fn decode_dmabuf(&mut self, jpeg: &[u8]) -> Result<MjpegDmaFrame> {
+        let Some(exported) = &self.exported else {
+            return Err(video_error("DMA-BUF capture is not initialized"));
+        };
+        for index in exported.released.try_iter() {
+            if let Err(error) = self.output.enqueue(&self.fd, index, 0, None) {
+                self.usable = false;
+                return Err(error);
+            }
+        }
+
+        let (output, timestamp) = self.decode_frame(jpeg)?;
+        let index = output.index() as usize;
+        let lengths = std::array::from_fn(|plane| self.output.buffers[index][plane].len());
+        let mut payloads = [0; 3];
+        let valid = buffer_timestamp_us(&output) == timestamp
+            && output.planes_iter().count() == payloads.len()
+            && output.planes_iter().zip(&mut payloads).zip(lengths).all(
+                |((plane, payload), length)| {
+                    *payload = *plane.bytesused;
+                    plane.data_offset.copied().unwrap_or(0) == 0
+                        && (*payload as usize) <= length
+                        && *payload != 0
+                },
+            );
+        if !valid {
+            self.recycle_capture(index)?;
+            return Err(video_error(
+                "decoded DMA-BUF frame has an invalid timestamp or layout",
+            ));
+        }
+
+        let exported = self.exported.as_ref().expect("DMA-BUF capture initialized");
+        self.usable = true;
+        Ok(MjpegDmaFrame {
+            planes: exported.buffers[index].clone(),
+            lengths,
+            payloads,
+            recycle: exported.recycle.clone(),
+            index,
+        })
+    }
+
+    fn recycle_capture(&mut self, index: usize) -> Result<()> {
+        self.output.enqueue(&self.fd, index, 0, None)?;
+        self.usable = true;
+        Ok(())
+    }
+
+    fn decode_frame(&mut self, jpeg: &[u8]) -> Result<(V4l2Buffer, u64)> {
         if !self.usable {
             return Err(video_error("decoder queue is unusable after an I/O error"));
         }
@@ -195,10 +302,14 @@ impl MjpegV4l2Decoder {
                 self.output.enqueue(&self.fd, index, 0, None)?;
             }
         }
-        let timestamp = Duration::from_micros(self.next_timestamp_us);
+        let timestamp = self.next_timestamp_us;
         self.next_timestamp_us += 1;
-        self.input
-            .enqueue(&self.fd, 0, jpeg.len(), Some(timestamp))?;
+        self.input.enqueue(
+            &self.fd,
+            0,
+            jpeg.len(),
+            Some(Duration::from_micros(timestamp)),
+        )?;
         if !self.started {
             ioctl::streamon(&self.fd, self.output.kind).map_err(video_error)?;
             self.started = true;
@@ -207,17 +318,12 @@ impl MjpegV4l2Decoder {
         let deadline = Instant::now() + Duration::from_millis(500);
         let output = self.output.dequeue(&self.fd, deadline, PollFlags::POLLIN)?;
         let input = self.input.dequeue(&self.fd, deadline, PollFlags::POLLOUT)?;
-        let result = if output.flags().contains(BufferFlags::ERROR)
-            || input.flags().contains(BufferFlags::ERROR)
+        if output.flags().contains(BufferFlags::ERROR) || input.flags().contains(BufferFlags::ERROR)
         {
-            Err(video_error("decoder rejected the JPEG frame"))
-        } else {
-            self.copy_nv12(&output, nv12)
-        };
-        self.output
-            .enqueue(&self.fd, output.index() as usize, 0, None)?;
-        self.usable = true;
-        result
+            self.recycle_capture(output.index() as usize)?;
+            return Err(video_error("decoder rejected the JPEG frame"));
+        }
+        Ok((output, timestamp))
     }
 
     fn copy_nv12(&self, output: &V4l2Buffer, nv12: &mut Vec<u8>) -> Result<()> {
@@ -403,26 +509,50 @@ impl Queue {
     }
 
     fn dequeue(&self, fd: &File, deadline: Instant, flags: PollFlags) -> Result<V4l2Buffer> {
-        loop {
-            match ioctl::dqbuf::<V4l2Buffer>(fd, self.kind, MemoryType::Mmap) {
-                Ok(buffer) if (buffer.index() as usize) < self.buffers.len() => return Ok(buffer),
-                Ok(_) => return Err(video_error("unexpected buffer index")),
-                Err(err) => {
-                    let message = err.to_string();
-                    if err.into_errno() != nix::errno::Errno::EAGAIN as i32 {
-                        return Err(video_error(message));
-                    }
+        dequeue_buffer(fd, self.kind, MemoryType::Mmap, deadline, flags)
+            .map_err(video_error)
+            .and_then(|buffer| {
+                if (buffer.index() as usize) < self.buffers.len() {
+                    Ok(buffer)
+                } else {
+                    Err(video_error("unexpected buffer index"))
+                }
+            })
+    }
+}
+
+pub(super) fn buffer_timestamp_us(buffer: &V4l2Buffer) -> u64 {
+    let timestamp = buffer.timestamp();
+    timestamp.tv_sec.max(0) as u64 * 1_000_000 + timestamp.tv_usec.max(0) as u64
+}
+
+pub(super) fn dequeue_buffer(
+    fd: &File,
+    kind: QueueType,
+    memory: MemoryType,
+    deadline: Instant,
+    flags: PollFlags,
+) -> std::result::Result<V4l2Buffer, String> {
+    loop {
+        match ioctl::dqbuf::<V4l2Buffer>(fd, kind, memory) {
+            Ok(buffer) => return Ok(buffer),
+            Err(err) => {
+                let message = err.to_string();
+                if err.into_errno() != nix::errno::Errno::EAGAIN as i32 {
+                    return Err(message);
                 }
             }
-            let time_left = deadline.saturating_duration_since(Instant::now());
-            let timeout = PollTimeout::try_from(time_left).map_err(video_error)?;
-            let mut fds = [PollFd::new(fd.as_fd(), flags)];
-            if timeout == PollTimeout::ZERO || poll(&mut fds, timeout).map_err(video_error)? == 0 {
-                return Err(video_error("decoder timed out"));
-            }
-            if fds[0].revents().is_some_and(|ready| !ready.contains(flags)) {
-                return Err(video_error("decoder reported a queue error"));
-            }
+        }
+        let timeout = PollTimeout::try_from(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|err| err.to_string())?;
+        let mut fds = [PollFd::new(fd.as_fd(), flags)];
+        if timeout == PollTimeout::ZERO
+            || poll(&mut fds, timeout).map_err(|err| err.to_string())? == 0
+        {
+            return Err(format!("{kind:?} timed out"));
+        }
+        if fds[0].revents().is_some_and(|ready| !ready.contains(flags)) {
+            return Err(format!("{kind:?} reported a queue error"));
         }
     }
 }
@@ -430,6 +560,26 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dmabuf_capture_slot_is_recycled_when_the_last_owner_releases_the_frame() {
+        let (recycle, released) = mpsc::channel();
+        let planes = std::array::from_fn(|_| File::open("/dev/null").unwrap().into());
+        let frame = MjpegDmaFrame {
+            planes: Arc::new(planes),
+            lengths: [0; 3],
+            payloads: [0; 3],
+            recycle,
+            index: 2,
+        };
+
+        assert!(matches!(
+            released.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        drop(frame);
+        assert_eq!(released.try_recv().unwrap(), 2);
+    }
 
     #[test]
     fn recognizes_the_meson8b_decoder_without_probing_capture_or_encoder_nodes() {
