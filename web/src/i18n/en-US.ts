@@ -312,7 +312,7 @@ export default {
     streamSettings: 'Stream Settings',
     deviceSettings: 'Device Settings',
     videoMode: 'Mode',
-    directH264: 'Direct H.264 (WebSocket)',
+    directH264: 'H.264 / WebSocket',
     directH264Unavailable: '({reason})',
     directH264RequiresHttps: 'HTTPS not in use',
     directH264RequiresWebCodecs: 'This browser does not support WebCodecs video decoding',

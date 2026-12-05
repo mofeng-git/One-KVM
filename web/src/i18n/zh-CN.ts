@@ -312,7 +312,7 @@ export default {
     streamSettings: '流设置',
     deviceSettings: '设备配置',
     videoMode: '视频模式',
-    directH264: 'H.264 直连（WebSocket）',
+    directH264: 'H.264 / WebSocket',
     directH264Unavailable: '（{reason}）',
     directH264RequiresHttps: '未使用 HTTPS',
     directH264RequiresWebCodecs: '当前浏览器不支持 WebCodecs 视频解码',
