@@ -57,7 +57,7 @@ impl MesonH264Encoder {
                 .custom_flags(nix::libc::O_NONBLOCK)
                 .open(path)
                 .map_err(encoder_error)?;
-            if !FormatIterator::new(&fd, INPUT).any(|fmt| fmt.pixelformat == b"YM12".into()) {
+            if !FormatIterator::new(&fd, INPUT).any(|fmt| fmt.pixelformat == decoded.pixelformat) {
                 continue;
             }
 

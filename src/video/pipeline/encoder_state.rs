@@ -251,8 +251,9 @@ pub(super) fn prepare_meson_dma(
         return Ok(None);
     };
 
+    let pixel_format = format.pixelformat;
     decoder.enable_dmabuf()?;
-    info!("Using Meson YUV420M DMA-BUF for hardware MJPEG decode and H.264 encode");
+    info!("Using Meson {pixel_format} DMA-BUF for hardware MJPEG decode and H.264 encode");
     Ok(Some(EncoderThreadState {
         encoder: Some(Box::new(encoder)),
         mjpeg_decoder: None,

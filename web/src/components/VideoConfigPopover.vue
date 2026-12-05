@@ -250,11 +250,16 @@ const selectedCodecInfo = computed(() => {
   return codec || null
 })
 
-const directH264Available = computed(() => isWebCodecsAvailable() &&
-  availableCodecs.value.some(codec => codec.id === 'h264') &&
-  (!constraints.value || constraints.value.allowed_codecs.includes('h264')) &&
-  (!isCodecLocked.value || props.videoMode === 'h264'),
-)
+const directH264UnavailableReason = computed(() => {
+  if (!window.isSecureContext) return t('actionbar.directH264RequiresHttps')
+  if (!isWebCodecsAvailable()) return t('actionbar.directH264RequiresWebCodecs')
+  if (!availableCodecs.value.some(codec => codec.id === 'h264')) return t('actionbar.directH264EncoderUnavailable')
+  if ((constraints.value && !constraints.value.allowed_codecs.includes('h264')) ||
+      (isCodecLocked.value && props.videoMode !== 'h264')) {
+    return t('actionbar.directH264CodecRestricted')
+  }
+  return ''
+})
 
 // Load devices
 async function loadDevices() {
@@ -557,7 +562,7 @@ watch(
             <Select
               :model-value="props.directH264 ? 'h264-direct' : props.videoMode"
               @update:model-value="handleVideoModeChange"
-              :disabled="loadingCodecs || availableCodecs.length === 0 || (isCodecLocked && !directH264Available)"
+              :disabled="loadingCodecs || availableCodecs.length === 0"
             >
               <SelectTrigger size="sm" class="w-full text-xs">
                 <div v-if="selectedCodecInfo" class="flex items-center gap-1.5 truncate">
@@ -602,8 +607,17 @@ watch(
                     </span>
                   </div>
                 </SelectItem>
-                <SelectItem v-if="directH264Available" value="h264-direct" class="text-xs">
-                  {{ t('actionbar.directH264') }}
+                <SelectItem
+                  value="h264-direct"
+                  :disabled="!!directH264UnavailableReason"
+                  :class="['text-xs', { 'opacity-50': directH264UnavailableReason }]"
+                >
+                  <div class="flex items-center gap-2">
+                    <span>{{ t('actionbar.directH264') }}</span>
+                    <span v-if="directH264UnavailableReason" class="text-[10px] text-muted-foreground">
+                      {{ t('actionbar.directH264Unavailable', { reason: directH264UnavailableReason }) }}
+                    </span>
+                  </div>
                 </SelectItem>
               </SelectContent>
             </Select>
