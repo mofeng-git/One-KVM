@@ -12,9 +12,148 @@ use crate::video::codec::{
 };
 use crate::video::format::{PixelFormat, Resolution};
 use bytes::Bytes;
+#[cfg(feature = "rkmpp")]
+use hwcodec::ffmpeg_hw::{HwMjpegH26xConfig, HwMjpegH26xPipeline};
+#[cfg(all(target_os = "linux", feature = "rkmpp"))]
+use hwcodec::rkmpp_native::{
+    NativeMppConfig, NativeMppEncoder, NativeMppMjpegH264, NativeMppPixelFormat,
+};
 use tracing::info;
+#[cfg(feature = "rkmpp")]
+use tracing::warn;
 
 use super::shared::SharedVideoPipelineConfig;
+
+#[cfg(feature = "rkmpp")]
+enum RkmppMjpegMode {
+    Ffmpeg,
+    #[cfg(target_os = "linux")]
+    Native,
+}
+
+#[cfg(feature = "rkmpp")]
+fn rkmpp_mjpeg_mode(config: &SharedVideoPipelineConfig) -> Option<RkmppMjpegMode> {
+    if config.input_format != PixelFormat::Mjpeg
+        || config.decoder == crate::config::VideoDecoderMode::Hardware
+    {
+        return None;
+    }
+    // Use the configured decoder unless a deployment opts into an integrated
+    // transcoder through the legacy environment setting.
+    match (
+        std::env::var("ONE_KVM_RKMPP_MODE").as_deref(),
+        config.output_codec,
+    ) {
+        (Ok("ffmpeg"), VideoEncoderType::H264 | VideoEncoderType::H265) => {
+            Some(RkmppMjpegMode::Ffmpeg)
+        }
+        #[cfg(target_os = "linux")]
+        (Ok("native"), VideoEncoderType::H264) => Some(RkmppMjpegMode::Native),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "rkmpp")]
+enum HwMjpegPipeline {
+    Ffmpeg(HwMjpegH26xPipeline),
+    #[cfg(target_os = "linux")]
+    Native(NativeMppMjpegH264),
+}
+
+#[cfg(feature = "rkmpp")]
+pub(super) struct HwMjpegEncoder {
+    pipeline: HwMjpegPipeline,
+    config: SharedVideoPipelineConfig,
+}
+
+#[cfg(feature = "rkmpp")]
+impl HwMjpegEncoder {
+    fn new(
+        config: &SharedVideoPipelineConfig,
+        codec_name: &str,
+        mode: RkmppMjpegMode,
+    ) -> std::result::Result<Self, String> {
+        let pipeline = match mode {
+            RkmppMjpegMode::Ffmpeg => {
+                HwMjpegPipeline::Ffmpeg(HwMjpegH26xPipeline::new(HwMjpegH26xConfig {
+                    decoder: "mjpeg_rkmpp".into(),
+                    encoder: codec_name.into(),
+                    width: config.resolution.width as i32,
+                    height: config.resolution.height as i32,
+                    fps: config.fps as i32,
+                    bitrate_kbps: config.bitrate_kbps() as i32,
+                    gop: config.gop_size() as i32,
+                    thread_count: 1,
+                })?)
+            }
+            #[cfg(target_os = "linux")]
+            RkmppMjpegMode::Native => {
+                HwMjpegPipeline::Native(NativeMppMjpegH264::new(NativeMppConfig {
+                    width: config.resolution.width,
+                    height: config.resolution.height,
+                    fps: config.fps,
+                    bitrate_kbps: config.bitrate_kbps(),
+                    gop: config.gop_size().max(1),
+                })?)
+            }
+        };
+        Ok(Self {
+            pipeline,
+            config: config.clone(),
+        })
+    }
+
+    pub(super) fn encode(
+        &mut self,
+        data: &[u8],
+        pts_ms: i64,
+        force_idr: bool,
+    ) -> std::result::Result<Vec<EncodedFrame>, String> {
+        let packet = match &mut self.pipeline {
+            HwMjpegPipeline::Ffmpeg(pipeline) => {
+                if force_idr {
+                    pipeline.request_keyframe();
+                }
+                pipeline.encode(data, pts_ms)?
+            }
+            #[cfg(target_os = "linux")]
+            HwMjpegPipeline::Native(pipeline) => pipeline.encode(data, pts_ms, force_idr)?,
+        };
+        Ok(packet
+            .map(|(data, keyframe, pts)| EncodedFrame {
+                data: Bytes::from(data),
+                key: i32::from(keyframe),
+                pts,
+            })
+            .into_iter()
+            .collect())
+    }
+
+    pub(super) fn set_bitrate(&mut self, preset: crate::video::codec::BitratePreset) -> Result<()> {
+        let bitrate_kbps = preset.bitrate_kbps();
+        let gop = preset.gop_size(self.config.fps);
+        match &mut self.pipeline {
+            HwMjpegPipeline::Ffmpeg(pipeline) => {
+                pipeline.reconfigure(bitrate_kbps as i32, gop as i32)
+            }
+            #[cfg(target_os = "linux")]
+            HwMjpegPipeline::Native(pipeline) => pipeline.reconfigure(bitrate_kbps, gop),
+        }
+        .map_err(|error| AppError::VideoError(format!("HW MJPEG reconfigure failed: {error}")))?;
+        self.config.bitrate_preset = preset;
+        Ok(())
+    }
+
+    pub(super) fn fallback(&self, reason: &str) -> Result<EncoderThreadState> {
+        warn!("Hardware MJPEG pipeline failed ({reason}), using software MJPEG decode");
+        build_encoder_state_inner(&self.config, false).or_else(|error| {
+            warn!("Copy pipeline failed ({error}), using software encoding");
+            let mut config = self.config.clone();
+            config.encoder_backend = Some(EncoderBackend::Software);
+            build_encoder_state_inner(&config, false)
+        })
+    }
+}
 
 pub(super) struct EncoderThreadState {
     pub(super) encoder: Option<Box<dyn VideoEncoderTrait + Send>>,
@@ -22,6 +161,8 @@ pub(super) struct EncoderThreadState {
     pub(super) nv12_converter: Option<Nv12Converter>,
     pub(super) yuv420p_converter: Option<PixelConverter>,
     pub(super) encoder_needs_yuv420p: bool,
+    #[cfg(feature = "rkmpp")]
+    pub(super) hw_mjpeg_encoder: Option<HwMjpegEncoder>,
     pub(super) fps: u32,
     pub(super) codec: VideoEncoderType,
     pub(super) input_format: PixelFormat,
@@ -118,6 +259,8 @@ pub(super) fn prepare_meson_dma(
         nv12_converter: None,
         yuv420p_converter: None,
         encoder_needs_yuv420p: false,
+        #[cfg(feature = "rkmpp")]
+        hw_mjpeg_encoder: None,
         fps: config.fps,
         codec: config.output_codec,
         input_format: PixelFormat::Yuv420,
@@ -169,12 +312,122 @@ impl VideoEncoderTrait for H264EncoderWrapper {
     }
 }
 
+#[cfg(all(target_os = "linux", feature = "rkmpp"))]
+struct NativeMppEncoderWrapper {
+    inner: NativeMppEncoder,
+    force_idr: bool,
+    gop: u32,
+}
+
+#[cfg(all(target_os = "linux", feature = "rkmpp"))]
+impl NativeMppEncoderWrapper {
+    fn new(config: &SharedVideoPipelineConfig, input_format: H264InputFormat) -> Result<Self> {
+        let fmt = match input_format {
+            H264InputFormat::Yuyv422 => NativeMppPixelFormat::Yuyv422,
+            H264InputFormat::Yuv420p => NativeMppPixelFormat::Yuv420p,
+            H264InputFormat::Nv12 => NativeMppPixelFormat::Nv12,
+            _ => {
+                return Err(AppError::VideoError(
+                    "Unsupported native MPP input format".into(),
+                ))
+            }
+        };
+        let inner = NativeMppEncoder::new(
+            NativeMppConfig {
+                width: config.resolution.width,
+                height: config.resolution.height,
+                fps: config.fps,
+                bitrate_kbps: config.bitrate_kbps(),
+                gop: config.gop_size().max(1),
+            },
+            fmt,
+        )
+        .map_err(|e| AppError::VideoError(format!("Native MPP H264 init failed: {}", e)))?;
+        Ok(Self {
+            inner,
+            force_idr: false,
+            gop: config.gop_size().max(1),
+        })
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "rkmpp"))]
+impl VideoEncoderTrait for NativeMppEncoderWrapper {
+    fn encode_raw(&mut self, data: &[u8], pts_ms: i64) -> Result<Vec<EncodedFrame>> {
+        let force_idr = std::mem::take(&mut self.force_idr);
+        match self.inner.encode(data, pts_ms, force_idr) {
+            Ok(Some((packet, is_key))) => Ok(vec![EncodedFrame {
+                data: Bytes::from(packet),
+                key: if is_key { 1 } else { 0 },
+                pts: pts_ms,
+            }]),
+            Ok(None) => Ok(Vec::new()),
+            Err(e) => {
+                self.force_idr = true;
+                Err(AppError::VideoError(format!(
+                    "Native MPP H264 encode failed: {e}"
+                )))
+            }
+        }
+    }
+
+    fn set_bitrate(&mut self, bitrate_kbps: u32) -> Result<()> {
+        self.inner
+            .reconfigure(bitrate_kbps, self.gop)
+            .map_err(|e| AppError::VideoError(format!("Native MPP reconfigure failed: {}", e)))
+    }
+
+    fn codec_name(&self) -> &str {
+        "h264_rkmpp_native"
+    }
+
+    fn request_keyframe(&mut self) {
+        self.force_idr = true;
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "rkmpp"))]
+fn is_rk33xx_soc() -> bool {
+    use std::sync::OnceLock;
+    static IS_RK33XX: OnceLock<bool> = OnceLock::new();
+    *IS_RK33XX.get_or_init(|| {
+        for path in [
+            "/proc/device-tree/compatible",
+            "/sys/firmware/devicetree/base/compatible",
+        ] {
+            if let Ok(bytes) = std::fs::read(path) {
+                if bytes.windows(4).any(|w| w == b"rk33") {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+}
+
 fn create_h264_encoder(
     config: &SharedVideoPipelineConfig,
     input_format: H264InputFormat,
     codec_name: &str,
 ) -> Result<Box<dyn VideoEncoderTrait + Send>> {
-    let encoder = H264Encoder::with_codec(
+    // On RK33xx (e.g. RK3399 VEPU), FFmpeg's h264_rkmpp passes unaligned ver_stride
+    // for 1080p raw frames (0x3f4800 < 0x3fc000). Prefer NativeMppEncoder which
+    // allocates 16-aligned planes cleanly unless explicitly forced to ffmpeg mode.
+    #[cfg(all(target_os = "linux", feature = "rkmpp"))]
+    if codec_name.contains("rkmpp")
+        && is_rk33xx_soc()
+        && std::env::var("ONE_KVM_RKMPP_MODE").as_deref() != Ok("ffmpeg")
+    {
+        if let Ok(native) = NativeMppEncoderWrapper::new(config, input_format) {
+            info!(
+                "Created H264 encoder: {} (RK33xx aligned native MPP)",
+                native.codec_name()
+            );
+            return Ok(Box::new(native));
+        }
+    }
+
+    match H264Encoder::with_codec(
         H264Config {
             base: EncoderConfig::h264(config.resolution, config.bitrate_kbps()),
             bitrate_kbps: config.bitrate_kbps(),
@@ -183,13 +436,32 @@ fn create_h264_encoder(
             input_format,
         },
         codec_name,
-    )?;
-    info!(
-        "Created H264 encoder: {} owned_nv12_input={}",
-        encoder.codec_name(),
-        encoder.supports_owned_nv12_input()
-    );
-    Ok(Box::new(H264EncoderWrapper(encoder)))
+    ) {
+        Ok(encoder) => {
+            info!(
+                "Created H264 encoder: {} owned_nv12_input={}",
+                encoder.codec_name(),
+                encoder.supports_owned_nv12_input()
+            );
+            Ok(Box::new(H264EncoderWrapper(encoder)))
+        }
+        Err(err) => {
+            #[cfg(all(target_os = "linux", feature = "rkmpp"))]
+            if codec_name.contains("rkmpp")
+                && std::env::var("ONE_KVM_RKMPP_MODE").as_deref() != Ok("ffmpeg")
+            {
+                warn!(
+                    "FFmpeg RKMPP encoder ({}) failed ({}), falling back to native MPP C API",
+                    codec_name, err
+                );
+                if let Ok(native) = NativeMppEncoderWrapper::new(config, input_format) {
+                    info!("Created H264 encoder: {}", native.codec_name());
+                    return Ok(Box::new(native));
+                }
+            }
+            Err(err)
+        }
+    }
 }
 
 struct H265EncoderWrapper(H265Encoder);
@@ -290,12 +562,30 @@ pub(super) fn should_parallel_decode_mjpeg(config: &SharedVideoPipelineConfig) -
         None => registry.best_available_encoder(config.output_codec),
     };
     selected.is_some_and(|encoder| {
-        matches!(encoder.backend, EncoderBackend::V4l2m2m | EncoderBackend::Rkmpp)
+        #[cfg(feature = "rkmpp")]
+        if encoder.backend == EncoderBackend::Rkmpp && rkmpp_mjpeg_mode(config).is_some() {
+            return false;
+        }
+        matches!(
+            encoder.backend,
+            EncoderBackend::V4l2m2m | EncoderBackend::Rkmpp
+        )
     })
 }
 
 pub(super) fn build_encoder_state(
     config: &SharedVideoPipelineConfig,
+) -> Result<EncoderThreadState> {
+    build_encoder_state_inner(
+        config,
+        #[cfg(feature = "rkmpp")]
+        true,
+    )
+}
+
+fn build_encoder_state_inner(
+    config: &SharedVideoPipelineConfig,
+    #[cfg(feature = "rkmpp")] allow_hw_mjpeg: bool,
 ) -> Result<EncoderThreadState> {
     let registry = EncoderRegistry::global();
 
@@ -396,9 +686,40 @@ pub(super) fn build_encoder_state(
         }
     };
 
+    #[cfg(feature = "rkmpp")]
+    if allow_hw_mjpeg && selected_codec_name.contains("rkmpp") {
+        if let Some(mode) = rkmpp_mjpeg_mode(config) {
+            match HwMjpegEncoder::new(config, &selected_codec_name, mode) {
+                Ok(encoder) => {
+                    info!(
+                        "Using integrated hardware MJPEG->{} pipeline",
+                        config.output_codec
+                    );
+                    return Ok(EncoderThreadState {
+                        encoder: None,
+                        mjpeg_decoder: None,
+                        nv12_converter: None,
+                        yuv420p_converter: None,
+                        encoder_needs_yuv420p: false,
+                        hw_mjpeg_encoder: Some(encoder),
+                        fps: config.fps,
+                        codec: config.output_codec,
+                        input_format: config.input_format,
+                    });
+                }
+                Err(error) => {
+                    warn!("Hardware MJPEG init failed ({error}), using software MJPEG decode");
+                }
+            }
+        }
+    }
+
     let (mjpeg_decoder, pipeline_input_format) = if needs_mjpeg_decode {
         info!("Using libyuv MJPEG decoder");
-        (Some(MjpegToNv12Decoder::new(config.resolution)), PixelFormat::Nv12)
+        (
+            Some(MjpegToNv12Decoder::new(config.resolution)),
+            PixelFormat::Nv12,
+        )
     } else {
         (None, config.input_format)
     };
@@ -570,6 +891,8 @@ pub(super) fn build_encoder_state(
         nv12_converter,
         yuv420p_converter,
         encoder_needs_yuv420p: needs_yuv420p,
+        #[cfg(feature = "rkmpp")]
+        hw_mjpeg_encoder: None,
         fps: config.fps,
         codec: config.output_codec,
         input_format: config.input_format,

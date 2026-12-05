@@ -6,28 +6,42 @@ use axum::{
         State,
     },
     response::Response,
+    Extension,
 };
 use futures::{SinkExt, StreamExt};
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
 
-use super::datachannel::{parse_hid_message, HidChannelEvent};
+use super::datachannel::parse_hid_message;
+use super::input_session::HidInputSession;
+use crate::auth::Session;
+use crate::error::AppError;
 use crate::state::AppState;
 use crate::utils::LogThrottler;
 
 const RESP_OK: u8 = 0x00;
 const RESP_ERR_HID_UNAVAILABLE: u8 = 0x01;
 const RESP_ERR_INVALID_MESSAGE: u8 = 0x02;
+const RESP_RETRY_AFTER_RESET: u8 = 0x03;
 
-pub async fn ws_hid_handler(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>, axum::Extension(auth): axum::Extension<crate::auth::Session>) -> Response {
-    ws.on_upgrade(move |socket| async move {
-        auth.run_until_ended(handle_hid_socket(socket, state.clone(), auth.clone())).await;
-        if let Err(e) = state.hid.reset().await { warn!("Failed to reset HID on disconnect: {e}"); }
+pub async fn ws_hid_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<Session>,
+) -> Response {
+    ws.on_upgrade(move |mut socket| async move {
+        let input = HidInputSession::default();
+        auth.run_until_ended(handle_hid_socket(&mut socket, &state, &input))
+            .await;
+        if let Err(e) = input.close(state.hid.as_ref()).await {
+            warn!("Failed to release owned HID on WebSocket disconnect: {e}");
+        }
+        let _ = socket.close().await;
+        info!("WebSocket HID connection ended");
     })
 }
 
-async fn handle_hid_socket(socket: WebSocket, state: Arc<AppState>, auth: crate::auth::Session) {
-    let (mut sender, mut receiver) = socket.split();
+async fn handle_hid_socket(socket: &mut WebSocket, state: &AppState, input: &HidInputSession) {
     let log_throttler = LogThrottler::with_secs(5);
 
     info!("WebSocket HID connection established (binary protocol)");
@@ -39,7 +53,7 @@ async fn handle_hid_socket(socket: WebSocket, state: Arc<AppState>, auth: crate:
         vec![RESP_ERR_HID_UNAVAILABLE]
     };
 
-    if sender
+    if socket
         .send(Message::Binary(initial_response.into()))
         .await
         .is_err()
@@ -48,9 +62,7 @@ async fn handle_hid_socket(socket: WebSocket, state: Arc<AppState>, auth: crate:
         return;
     }
 
-    loop {
-        let msg = tokio::select! { biased; _ = auth.ended() => break, msg = receiver.next() => msg };
-        let Some(msg) = msg else { break; };
+    while let Some(msg) = socket.next().await {
         match msg {
             Ok(Message::Binary(data)) => {
                 let hid_available = state.hid.is_available().await;
@@ -58,16 +70,29 @@ async fn handle_hid_socket(socket: WebSocket, state: Arc<AppState>, auth: crate:
                     if log_throttler.should_log("hid_unavailable") {
                         warn!("HID controller not available, ignoring message");
                     }
-                    let _ = sender
+                    let _ = socket
                         .send(Message::Binary(vec![RESP_ERR_HID_UNAVAILABLE].into()))
                         .await;
                     continue;
                 }
 
-                if let Err(e) = handle_binary_message(&data, &state).await {
+                let Some(event) = parse_hid_message(&data) else {
+                    let _ = socket
+                        .send(Message::Binary(vec![RESP_ERR_INVALID_MESSAGE].into()))
+                        .await;
+                    continue;
+                };
+                if let Err(e) = input.dispatch(state.hid.as_ref(), event).await {
                     if log_throttler.should_log("binary_hid_error") {
                         warn!("Binary HID message error: {}", e);
                     }
+                    let response = if matches!(e, AppError::ServiceUnavailable(_)) {
+                        RESP_RETRY_AFTER_RESET
+                    } else {
+                        RESP_ERR_HID_UNAVAILABLE
+                    };
+                    let _ = socket.send(Message::Binary(vec![response].into())).await;
+                    break;
                 }
             }
             Ok(Message::Text(text)) => {
@@ -77,12 +102,12 @@ async fn handle_hid_socket(socket: WebSocket, state: Arc<AppState>, auth: crate:
                         text.len()
                     );
                 }
-                let _ = sender
+                let _ = socket
                     .send(Message::Binary(vec![RESP_ERR_INVALID_MESSAGE].into()))
                     .await;
             }
             Ok(Message::Ping(data)) => {
-                let _ = sender.send(Message::Pong(data)).await;
+                let _ = socket.send(Message::Pong(data)).await;
             }
             Ok(Message::Close(_)) => {
                 info!("WebSocket HID connection closed by client");
@@ -95,38 +120,6 @@ async fn handle_hid_socket(socket: WebSocket, state: Arc<AppState>, auth: crate:
             _ => {}
         }
     }
-
-    info!("WebSocket HID connection ended");
-}
-
-async fn handle_binary_message(data: &[u8], state: &AppState) -> Result<(), String> {
-    let event = parse_hid_message(data).ok_or("Invalid binary HID message")?;
-
-    match event {
-        HidChannelEvent::Keyboard(kb_event) => {
-            state
-                .hid
-                .send_keyboard(kb_event)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        HidChannelEvent::Mouse(ms_event) => {
-            state
-                .hid
-                .send_mouse(ms_event)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        HidChannelEvent::Consumer(consumer_event) => {
-            state
-                .hid
-                .send_consumer(consumer_event)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

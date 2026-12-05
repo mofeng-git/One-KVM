@@ -737,6 +737,11 @@ impl SharedVideoPipeline {
     fn apply_cmd(&self, state: &mut EncoderThreadState, cmd: PipelineCmd) -> Result<()> {
         match cmd {
             PipelineCmd::SetBitrate { preset } => {
+                #[cfg(feature = "rkmpp")]
+                if let Some(encoder) = state.hw_mjpeg_encoder.as_mut() {
+                    return encoder.set_bitrate(preset);
+                }
+
                 let bitrate_kbps = preset.bitrate_kbps();
                 if let Some(ref mut encoder) = state.encoder {
                     encoder.set_bitrate(bitrate_kbps)?;
@@ -1909,6 +1914,20 @@ impl SharedVideoPipeline {
 
         let pts_ms = self.pts_ms();
 
+        #[cfg(feature = "rkmpp")]
+        if let Some(encoder) = state.hw_mjpeg_encoder.as_mut() {
+            let force_idr = self.keyframe_requested.swap(false, Ordering::AcqRel);
+            match encoder.encode(raw_frame, pts_ms, force_idr) {
+                Ok(frames) => return Ok(self.package_encoded_frames(fps, codec, frames)),
+                Err(error) => {
+                    if force_idr {
+                        self.keyframe_requested.store(true, Ordering::Release);
+                    }
+                    *state = encoder.fallback(&error)?;
+                }
+            }
+        }
+
         let decoded_buf = if input_format.is_compressed() {
             let decoder = state
                 .mjpeg_decoder
@@ -2604,6 +2623,8 @@ mod tests {
             nv12_converter: None,
             yuv420p_converter: None,
             encoder_needs_yuv420p: false,
+            #[cfg(feature = "rkmpp")]
+            hw_mjpeg_encoder: None,
             fps: 30,
             codec: VideoEncoderType::H264,
             input_format: PixelFormat::Nv12,

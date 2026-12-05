@@ -93,19 +93,23 @@ int setup_parent_death_signal() {
 // Check for Rockchip MPP (Media Process Platform) support
 // Returns 0 if supported, -1 otherwise
 int linux_support_rkmpp() {
-  if (access("/dev/dri/renderD128", R_OK | W_OK) != 0 &&
-      access("/dev/dri/card0", R_OK | W_OK) != 0) {
-    LOG_TRACE(std::string("RKMPP: No accessible DRM node for frame allocation"));
-    return -1;
+  // Older BSPs can expose a codec device without a DRM render node.
+  const char *devices[] = {
+      "/dev/mpp_service",
+      "/dev/vpu_service",
+      "/dev/rkvenc",
+      "/dev/vepu",
+  };
+  for (const char *dev : devices) {
+    if (access(dev, F_OK) == 0) {
+      LOG_TRACE(std::string("RKMPP: Found ") + dev);
+      return 0;
+    }
   }
-  // Check for MPP service device (primary method)
-  if (access("/dev/mpp_service", F_OK) == 0) {
-    LOG_TRACE(std::string("RKMPP: Found /dev/mpp_service"));
-    return 0;
-  }
-  // Fallback: check for RGA (Rockchip Graphics Acceleration) device
-  if (access("/dev/rga", F_OK) == 0) {
-    LOG_TRACE(std::string("RKMPP: Found /dev/rga"));
+  if (access("/dev/rga", F_OK) == 0 &&
+      (access("/dev/dri/renderD128", R_OK | W_OK) == 0 ||
+       access("/dev/dri/card0", R_OK | W_OK) == 0)) {
+    LOG_TRACE(std::string("RKMPP: Found /dev/rga with accessible DRM node"));
     return 0;
   }
   LOG_TRACE(std::string("RKMPP: No Rockchip MPP device found"));
