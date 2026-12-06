@@ -2,7 +2,7 @@
   "abi": 1,
   "id": "airferry",
   "name": "AirFerry",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "author": "SilentWind",
   "description": {
     "en-US": "Receive files from QR codes in a native MJPEG capture stream.",

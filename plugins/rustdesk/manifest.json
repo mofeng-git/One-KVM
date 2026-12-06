@@ -5,7 +5,7 @@
     "en-US": "RustDesk",
     "zh-CN": "RustDesk 远程控制"
   },
-  "version": "0.2.9",
+  "version": "0.3.0",
   "author": "SilentWind",
   "description": {
     "en-US": "RustDesk remote access via direct IP or a rendezvous server.",

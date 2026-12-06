@@ -5,7 +5,7 @@
     "en-US": "RTSP",
     "zh-CN": "RTSP 视频流"
   },
-  "version": "0.2.9",
+  "version": "0.3.0",
   "author": "SilentWind",
   "description": {
     "en-US": "RTSP over TCP with H.264 or H.265 video.",

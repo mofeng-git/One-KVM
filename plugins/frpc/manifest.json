@@ -5,7 +5,7 @@
     "en-US": "frp",
     "zh-CN": "frp 内网穿透"
   },
-  "version": "0.2.9",
+  "version": "0.3.0",
   "author": "SilentWind",
   "description": {
     "en-US": "FRP client with quick settings or a complete frpc.toml configuration.",

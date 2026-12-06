@@ -1,6 +1,6 @@
 [package]
 name = "one-kvm-plugin-easyfrp"
-version = "0.2.9"
+version = "0.3.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 
