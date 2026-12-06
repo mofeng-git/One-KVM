@@ -76,6 +76,8 @@ jobs:
         run: cargo install cross --version 0.2.5 --locked
 
       - name: Build linux binary
+        env:
+          ONE_KVM_BUILD_DEB: '1'
         run: bash build/build-images.sh
 
       - name: Package deb
@@ -221,20 +223,10 @@ jobs:
           retention-days: 7
 
   openwrt:
-    name: OpenWrt (${{ matrix.arch }})
+    name: OpenWrt
     runs-on: ubuntu-24.04
     needs: frontend
     timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            rust_target: x86_64-unknown-linux-musl
-          - arch: aarch64_generic
-            rust_target: aarch64-unknown-linux-musl
-          - arch: arm_cortex-a5_vfpv4
-            rust_target: armv7-unknown-linux-musleabihf
     steps:
       - uses: actions/checkout@v4
 
@@ -246,7 +238,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust_target }}
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,armv7-unknown-linux-musleabihf
 
       - name: Install SDK and native build dependencies
         run: |
@@ -257,26 +249,29 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target/openwrt-downloads
-          key: openwrt-sdk-${{ matrix.arch }}-${{ hashFiles('build/openwrt/build.sh') }}
+          key: openwrt-sdk-${{ hashFiles('build/openwrt/build.sh') }}
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: openwrt-release-${{ matrix.arch }}
+          shared-key: openwrt-release
           key: ${{ hashFiles('build/openwrt/build.sh', 'build/linux-features.sh', 'build/cross/**') }}
-          workspaces: ". -> target/openwrt-release/${{ matrix.arch }}"
+          workspaces: ". -> target/openwrt-release"
 
       - name: Build OpenWrt APKs and plugins
         shell: bash
         env:
           CARGO_BUILD_JOBS: 4
           OPENWRT_MAKE_JOBS: 4
-        run: bash build/openwrt/build.sh "${{ matrix.arch }}"
+        run: |
+          for arch in x86_64 aarch64_generic arm_cortex-a5_vfpv4; do
+            bash build/openwrt/build.sh "$arch"
+          done
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: one-kvm-openwrt-${{ matrix.arch }}-apk
+          name: one-kvm-openwrt-apk
           path: target/openwrt/one-kvm_*_*.apk
           if-no-files-found: error
           retention-days: 7
@@ -284,8 +279,8 @@ jobs:
       - name: Upload OpenWrt plugins
         uses: actions/upload-artifact@v4
         with:
-          name: one-kvm-openwrt-${{ matrix.arch }}-plugins
-          path: target/openwrt-release/${{ matrix.arch }}/plugins/*.onepkg
+          name: one-kvm-openwrt-plugins
+          path: target/openwrt-release/plugins/*.onepkg
           if-no-files-found: error
           retention-days: 7
 
@@ -344,9 +339,8 @@ jobs:
       - name: Download apk artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: one-kvm-openwrt-*-apk
+          name: one-kvm-openwrt-apk
           path: release-artifacts/openwrt
-          merge-multiple: true
 
       - name: Download plugin archive
         uses: actions/download-artifact@v8

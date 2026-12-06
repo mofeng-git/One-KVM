@@ -39,7 +39,7 @@ package_arch() {
     local BINARY_PATH="$PROJECT_DIR/target/$RUST_TARGET/release/one-kvm"
     if [[ ! -f "$BINARY_PATH" ]]; then
         echo "Error: Binary not found at $BINARY_PATH"
-        echo "Please run ./build/build-images.sh first."
+        echo "Please run ONE_KVM_BUILD_DEB=1 ./build/build-images.sh first."
         return 1
     fi
 
@@ -55,6 +55,34 @@ package_arch() {
     # Copy binary
     cp "$BINARY_PATH" "$PKG_DIR/usr/bin/one-kvm"
     chmod 755 "$PKG_DIR/usr/bin/one-kvm"
+
+    if [[ "$DEB_ARCH" == arm64 ]]; then
+        # Locate the libraries from this Cargo build across the container mount.
+        python3 - "$(dirname "$BINARY_PATH")" "$PKG_DIR/usr/lib/aarch64-linux-gnu" <<'PY'
+import json
+from pathlib import Path
+import shutil
+import sys
+
+release, destination = map(Path, sys.argv[1:])
+with (release / "deb-build.jsonl").open() as messages:
+    for line in messages:
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if (message.get("reason") != "build-script-executed"
+                or "dylib=vencoder" not in message.get("linked_libs", [])):
+            continue
+        out_dir = Path(message["out_dir"])
+        # Cross mounts the host Cargo target directory at /target.
+        if out_dir.is_relative_to("/target"):
+            out_dir = release.parents[1] / out_dir.relative_to("/target")
+        shutil.copytree(out_dir / "allwinner", destination, dirs_exist_ok=True)
+        break
+    else:
+        raise SystemExit("Allwinner VE libraries missing from the ARM64 DEB build")
+PY
+    fi
 
     # Ship the exact uncompressed resources consumed by the application.
     cp "$PROJECT_DIR/libs/ventoy-img-rs/resources/"*.img "$PKG_DIR/etc/one-kvm/ventoy/"
