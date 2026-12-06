@@ -181,8 +181,8 @@ impl UpdateService {
         notes_between.sort_by(|a, b| compare_version_parts(&a.0, &b.0));
         let notes_between = notes_between.into_iter().map(|(_, item)| item).collect();
 
-        let upgrade_available =
-            compare_versions(&latest_version, &current_version)? == std::cmp::Ordering::Greater;
+        let upgrade_available = !cfg!(target_env = "musl")
+            && compare_versions(&latest_version, &current_version)? == std::cmp::Ordering::Greater;
 
         Ok(UpdateOverviewResponse {
             success: true,
@@ -204,6 +204,11 @@ impl UpdateService {
         req: UpgradeRequest,
         shutdown_tx: broadcast::Sender<ShutdownAction>,
     ) -> Result<()> {
+        if cfg!(target_env = "musl") {
+            return Err(AppError::BadRequest(
+                "Upgrade One-KVM using the OpenWrt package manager".to_string(),
+            ));
+        }
         if req.channel.is_none() == req.target_version.is_none() {
             return Err(AppError::BadRequest(
                 "Provide exactly one of channel or target_version".to_string(),

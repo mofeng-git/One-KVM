@@ -106,9 +106,24 @@ jobs:
           retention-days: 7
 
   windows:
+    name: Windows (${{ matrix.arch }})
     runs-on: windows-2022
     needs: frontend
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            target: x86_64-pc-windows-msvc
+            msvc: x64
+            triplet: x64-windows-static
+            artifact-prefix: one-kvm-windows
+          - arch: x86
+            target: i686-pc-windows-msvc
+            msvc: x64_x86
+            triplet: x86-windows-static
+            artifact-prefix: one-kvm-windows-x86
     steps:
       - uses: actions/checkout@v4
 
@@ -119,15 +134,19 @@ jobs:
           path: web/dist
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
 
       - name: Prepare vcpkg and dependencies
         shell: pwsh
         run: |
           $env:VCPKG_ROOT = "C:\vcpkg"
-          $env:VCPKG_DEFAULT_TRIPLET = "x64-windows-static"
+          $env:VCPKG_DEFAULT_TRIPLET = "${{ matrix.triplet }}"
           $env:VCPKG_INSTALLED_DIR = Join-Path $pwd "vcpkg_installed"
 
           if (-not (Test-Path $env:VCPKG_ROOT)) {
@@ -136,6 +155,8 @@ jobs:
 
           & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
           & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet $env:VCPKG_DEFAULT_TRIPLET --x-install-root="$env:VCPKG_INSTALLED_DIR"
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $tripletRoot = Join-Path $env:VCPKG_INSTALLED_DIR $env:VCPKG_DEFAULT_TRIPLET
           $env:TURBOJPEG_SOURCE = "explicit"
@@ -148,40 +169,144 @@ jobs:
           "TURBOJPEG_SOURCE=$env:TURBOJPEG_SOURCE" | Out-File -FilePath $env:GITHUB_ENV -Append
           "TURBOJPEG_LIB_DIR=$env:TURBOJPEG_LIB_DIR" | Out-File -FilePath $env:GITHUB_ENV -Append
           "TURBOJPEG_INCLUDE_DIR=$env:TURBOJPEG_INCLUDE_DIR" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ("${{ matrix.arch }}" -eq "x86") {
+            "SODIUM_LIB_DIR=$env:TURBOJPEG_LIB_DIR" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: windows-msvc-release
+          shared-key: windows-msvc-release-${{ matrix.arch }}
           key: ${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
 
       - name: Build Windows exe
         shell: pwsh
-        run: .\build\windows\build.ps1 -Configuration release -Package
-
-      - name: Build Windows plugin packages
-        shell: bash
-        run: bash build/package-plugins.sh x86_64-pc-windows-msvc rustdesk vnc rtsp airferry
-
-      - name: Upload Windows plugins
-        uses: actions/upload-artifact@v4
-        with:
-          name: one-kvm-windows-plugins
-          path: target/plugins/*.onepkg
-          if-no-files-found: error
-          retention-days: 7
+        run: |
+          Get-PSDrive -Name (Get-Item .).PSDrive.Name
+          .\build\windows\build.ps1 -Configuration release -Target ${{ matrix.target }} -Triplet ${{ matrix.triplet }} -Package
+          & "target/${{ matrix.target }}/release/one-kvm.exe" --version
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:
-          name: one-kvm-windows-exe
-          path: target/x86_64-pc-windows-msvc/release/one-kvm_*.exe
+          name: ${{ matrix.artifact-prefix }}-exe
+          path: target/${{ matrix.target }}/release/one-kvm_*_${{ matrix.arch }}.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build Windows plugin packages
+        # Git Bash prepends its own link.exe ahead of the MSVC linker.
+        shell: pwsh
+        run: |
+          $target = "${{ matrix.target }}"
+          $plugins = @("rustdesk", "vnc", "rtsp", "airferry")
+          $packages = foreach ($plugin in $plugins) { "-p"; "one-kvm-plugin-$plugin" }
+
+          cargo build --release --locked --target $target @packages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($plugin in $plugins) {
+            python scripts/pack-plugin.py --manifest "plugins/$plugin/manifest.json" `
+              --binary "target/$target/release/one-kvm-plugin-$plugin.exe" --target $target `
+              --output "target/plugins/one-kvm-$plugin-$target.onepkg"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload Windows plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact-prefix }}-plugins
+          path: target/plugins/*.onepkg
+          if-no-files-found: error
+          retention-days: 7
+
+  openwrt:
+    name: OpenWrt
+    runs-on: ubuntu-24.04
+    needs: frontend
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,armv7-unknown-linux-musleabihf
+
+      - name: Install SDK and native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake file gawk gettext libclang-dev libncurses-dev libssl-dev nasm ninja-build pkgconf rsync unzip wget xsltproc zlib1g-dev zstd
+
+      - name: Cache OpenWrt SDK archives
+        uses: actions/cache@v4
+        with:
+          path: target/openwrt-downloads
+          key: openwrt-sdk-${{ hashFiles('build/openwrt/build.sh') }}
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: openwrt-release
+          key: ${{ hashFiles('build/openwrt/build.sh', 'build/cross/**') }}
+          workspaces: ". -> target/openwrt-release"
+
+      - name: Build OpenWrt APKs and plugins
+        shell: bash
+        env:
+          CARGO_BUILD_JOBS: 4
+          OPENWRT_MAKE_JOBS: 4
+        run: |
+          for arch in x86_64 aarch64_generic arm_cortex-a7_neon-vfpv4; do
+            bash build/openwrt/build.sh "$arch"
+          done
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: one-kvm-openwrt-apk
+          path: target/openwrt/one-kvm_*_*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload OpenWrt plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: one-kvm-openwrt-plugins
+          path: target/openwrt-release/plugins/*.onepkg
+          if-no-files-found: error
+          retention-days: 7
+
+  plugins:
+    runs-on: ubuntu-22.04
+    needs: [deb, windows, openwrt]
+    timeout-minutes: 30
+    steps:
+      - name: Download plugin packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: one-kvm-*-plugins
+          path: plugin-packages
+
+      - name: Create plugin archive
+        run: python3 -m zipfile -c one-kvm-plugins.zip plugin-packages/*/*.onepkg
+
+      - name: Upload plugin archive
+        uses: actions/upload-artifact@v7
+        with:
+          path: one-kvm-plugins.zip
+          archive: false
           if-no-files-found: error
           retention-days: 7
 
   release:
     runs-on: ubuntu-22.04
-    needs: [deb, windows]
+    needs: [deb, windows, openwrt, plugins]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
     timeout-minutes: 30
     permissions:
@@ -205,23 +330,34 @@ jobs:
       - name: Download exe artifact
         uses: actions/download-artifact@v4
         with:
-          name: one-kvm-windows-exe
+          pattern: one-kvm-windows*-exe
           path: release-artifacts/windows
+          merge-multiple: true
 
-      - name: Download plugin packages
+      - name: Download apk artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: one-kvm-*-plugins
+          name: one-kvm-openwrt-apk
+          path: release-artifacts/openwrt
+
+      - name: Download plugin archive
+        uses: actions/download-artifact@v8
+        with:
+          name: one-kvm-plugins.zip
           path: release-artifacts/plugins
-          merge-multiple: true
+          # The artifact is already the ZIP that belongs on the release.
+          skip-decompress: true
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag }}
+          target_commitish: ${{ github.sha }}
           prerelease: true
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-artifacts/deb/*.deb
             release-artifacts/windows/*.exe
-            release-artifacts/plugins/*.onepkg
+            release-artifacts/openwrt/*.apk
+            release-artifacts/plugins/one-kvm-plugins.zip

@@ -2,9 +2,15 @@
 # Sourced by build-native.sh; target variables and checkout/install_make are shared.
 set -euo pipefail
 # shellcheck disable=SC2154
-if [[ -n "$triplet" ]]; then
-    mkdir -p /tmp/ffmpeg-build
-    cd /tmp/ffmpeg-build
+if [[ -n "${OPENWRT_CROSS:-}" ]]; then
+    hardware=("--prefix=$prefix" "--cross-prefix=$triplet-" "--arch=$processor"
+        --target-os=linux --enable-cross-compile --pkg-config-flags=--static
+        "--pkg-config=$PKG_CONFIG"
+        --disable-autodetect --enable-v4l2-m2m --enable-decoder=mjpeg
+        --enable-encoder=h264_v4l2m2m --enable-encoder=hevc_v4l2m2m)
+elif [[ -n "$triplet" ]]; then
+    mkdir -p "$build_dir/ffmpeg-build"
+    cd "$build_dir/ffmpeg-build"
     git clone --depth 1 --branch "$RKMPP_BRANCH" "${github_prefix}https://github.com/nyanmisaka/mpp.git" rkmpp
     git clone --depth 1 --branch "$RKRGA_BRANCH" "${github_prefix}https://github.com/nyanmisaka/rk-mirrors.git" rkrga
     (
@@ -16,7 +22,7 @@ if [[ -n "$triplet" ]]; then
         sed -i 's/^Libs:.*$/& -lstdc++ -lm -lpthread/' "$prefix/lib/pkgconfig/rockchip_mpp.pc"
         rm -f "$prefix"/lib/librockchip_mpp.so*
     )
-    cat > /tmp/one-kvm-cross.txt <<EOF
+    cat > "$build_dir/one-kvm-cross.txt" <<EOF
 [binaries]
 c = '$CC'
 cpp = '$CXX'
@@ -31,7 +37,7 @@ endian = 'little'
 EOF
     (
         cd rkrga
-        meson setup build "--prefix=$prefix" --libdir=lib --cross-file=/tmp/one-kvm-cross.txt \
+        meson setup build "--prefix=$prefix" --libdir=lib "--cross-file=$build_dir/one-kvm-cross.txt" \
             --buildtype=release --default-library=static -Dcpp_args=-fpermissive \
             -Dlibdrm=false -Dlibrga_demo=false
         ninja -C build
@@ -43,16 +49,16 @@ EOF
         sed -i 's/^Libs:.*$/& -lstdc++ -lm -lpthread/' "$prefix/lib/pkgconfig/librga.pc"
         rm -f "$prefix"/lib/librga.so*
     )
-    cat > /tmp/one-kvm-pkg-config <<EOF
+    cat > "$build_dir/one-kvm-pkg-config" <<EOF
 #!/bin/sh
 export PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig:/usr/lib/$triplet/pkgconfig
 export PKG_CONFIG_PATH=""
 export PKG_CONFIG_SYSROOT_DIR=""
 exec pkg-config "\$@"
 EOF
-    chmod +x /tmp/one-kvm-pkg-config
+    chmod +x "$build_dir/one-kvm-pkg-config"
     hardware=("--prefix=$prefix" "--cross-prefix=$triplet-" "--arch=$processor"
-        --target-os=linux --enable-cross-compile --pkg-config=/tmp/one-kvm-pkg-config
+        --target-os=linux --enable-cross-compile "--pkg-config=$build_dir/one-kvm-pkg-config"
         --enable-rkmpp --enable-rkrga --disable-vaapi --enable-v4l2-m2m
         --enable-decoder=mjpeg --enable-decoder=mjpeg_rkmpp
         --enable-encoder=h264_rkmpp --enable-encoder=hevc_rkmpp
@@ -63,8 +69,14 @@ else
         --enable-encoder=vp8_vaapi --enable-encoder=vp9_vaapi
         --enable-encoder=h264_qsv --enable-encoder=hevc_qsv)
 fi
-checkout nyanmisaka/ffmpeg-rockchip.git "$FFMPEG_ROCKCHIP_REV" /tmp/ffmpeg-build/ffmpeg-rockchip
-if [[ -n "$triplet" ]]; then patch -p1 < /tmp/ffmpeg-v4l2-size.patch; fi
+checkout nyanmisaka/ffmpeg-rockchip.git "$FFMPEG_ROCKCHIP_REV" "$build_dir/ffmpeg-build/ffmpeg-rockchip"
+if [[ -n "$triplet" ]]; then
+    patch_file=/tmp/ffmpeg-v4l2-size.patch
+    if [[ -n "${OPENWRT_CROSS:-}" ]]; then
+        patch_file="$script_dir/patches/0001-v4l2-m2m-reject-undersized-encoder-format.patch"
+    fi
+    patch -p1 < "$patch_file"
+fi
 ./configure --enable-gpl --enable-version3 --disable-shared --enable-static --enable-pic \
     --enable-libdrm --enable-libx264 --enable-libx265 --enable-libvpx \
     --disable-programs --disable-doc --disable-htmlpages --disable-manpages \
@@ -79,4 +91,4 @@ if [[ -n "$triplet" ]]; then patch -p1 < /tmp/ffmpeg-v4l2-size.patch; fi
     --disable-indevs --disable-outdevs --disable-filters --disable-debug "${hardware[@]}"
 install_make
 cd /
-rm -rf /tmp/ffmpeg-build /tmp/one-kvm-cross.txt /tmp/one-kvm-pkg-config
+rm -rf "$build_dir/ffmpeg-build" "$build_dir/one-kvm-cross.txt" "$build_dir/one-kvm-pkg-config"
