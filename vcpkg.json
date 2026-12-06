@@ -35,6 +35,10 @@
     {
       "name": "opus",
       "platform": "windows"
+    },
+    {
+      "name": "libsodium",
+      "platform": "windows & x86"
     }
   ]
 }

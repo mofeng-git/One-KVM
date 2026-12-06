@@ -1,0 +1,4 @@
+#!/bin/sh
+if [ -z "${IPKG_INSTROOT:-}" ] && /etc/init.d/one-kvm running; then
+    /etc/init.d/one-kvm restart
+fi

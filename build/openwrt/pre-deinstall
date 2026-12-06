@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ -z "${IPKG_INSTROOT:-}" ]; then
+    /etc/init.d/one-kvm stop || true
+    /etc/init.d/one-kvm disable
+fi
