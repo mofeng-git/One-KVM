@@ -5,7 +5,7 @@
     "en-US": "VNC",
     "zh-CN": "VNC 远程控制"
   },
-  "version": "0.2.9",
+  "version": "0.3.0",
   "author": "SilentWind",
   "description": {
     "en-US": "RFB server with Tight JPEG and H.264 video.",

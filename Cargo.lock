@@ -2888,7 +2888,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "one-kvm"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "alsa",
  "anyhow",
@@ -2982,7 +2982,7 @@ dependencies = [
 
 [[package]]
 name = "one-kvm-plugin-airferry"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "one-kvm-airferry-core",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "one-kvm-plugin-easyfrp"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "one-kvm-plugin-sdk",
@@ -3006,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "one-kvm-plugin-easytier"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "one-kvm-plugin-sdk",
@@ -3017,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "one-kvm-plugin-frpc"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "one-kvm-plugin-sdk",
@@ -3028,7 +3028,7 @@ dependencies = [
 
 [[package]]
 name = "one-kvm-plugin-gostc"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "one-kvm-plugin-sdk",
@@ -3038,7 +3038,7 @@ dependencies = [
 
 [[package]]
 name = "one-kvm-plugin-rtsp"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3057,7 +3057,7 @@ dependencies = [
 
 [[package]]
 name = "one-kvm-plugin-rustdesk"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "one-kvm-plugin-vnc"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bytes",

@@ -5,7 +5,7 @@
     "en-US": "EasyTier",
     "zh-CN": "EasyTier 组网"
   },
-  "version": "0.2.9",
+  "version": "0.3.0",
   "author": "SilentWind",
   "description": {
     "en-US": "EasyTier private networking with quick settings or a complete TOML configuration.",

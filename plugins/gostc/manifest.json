@@ -5,7 +5,7 @@
     "en-US": "GOSTC",
     "zh-CN": "GOSTC 内网穿透"
   },
-  "version": "0.2.9",
+  "version": "0.3.0",
   "author": "SilentWind",
   "description": {
     "en-US": "Connect to a GOST server for remote access.",

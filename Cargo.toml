@@ -15,7 +15,7 @@ resolver = "2"
 
 [package]
 name = "one-kvm"
-version = "0.2.9"
+version = "0.3.0"
 edition = "2021"
 authors = ["SilentWind"]
 description = "A open and lightweight IP-KVM solution written in Rust"
