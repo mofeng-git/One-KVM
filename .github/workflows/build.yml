@@ -221,10 +221,20 @@ jobs:
           retention-days: 7
 
   openwrt:
-    name: OpenWrt
+    name: OpenWrt (${{ matrix.arch }})
     runs-on: ubuntu-24.04
     needs: frontend
-    timeout-minutes: 120
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            rust_target: x86_64-unknown-linux-musl
+          - arch: aarch64_generic
+            rust_target: aarch64-unknown-linux-musl
+          - arch: arm_cortex-a5_vfpv4
+            rust_target: armv7-unknown-linux-musleabihf
     steps:
       - uses: actions/checkout@v4
 
@@ -236,40 +246,37 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,armv7-unknown-linux-musleabihf
+          targets: ${{ matrix.rust_target }}
 
       - name: Install SDK and native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake file gawk gettext libclang-dev libncurses-dev libssl-dev nasm ninja-build pkgconf rsync unzip wget xsltproc zlib1g-dev zstd
+          sudo apt-get install -y build-essential clang cmake file gawk gettext libclang-dev libncurses-dev libssl-dev meson nasm ninja-build pkgconf rsync unzip wget xsltproc zlib1g-dev zstd
 
       - name: Cache OpenWrt SDK archives
         uses: actions/cache@v4
         with:
           path: target/openwrt-downloads
-          key: openwrt-sdk-${{ hashFiles('build/openwrt/build.sh') }}
+          key: openwrt-sdk-${{ matrix.arch }}-${{ hashFiles('build/openwrt/build.sh') }}
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: openwrt-release
-          key: ${{ hashFiles('build/openwrt/build.sh', 'build/cross/**') }}
-          workspaces: ". -> target/openwrt-release"
+          shared-key: openwrt-release-${{ matrix.arch }}
+          key: ${{ hashFiles('build/openwrt/build.sh', 'build/linux-features.sh', 'build/cross/**') }}
+          workspaces: ". -> target/openwrt-release/${{ matrix.arch }}"
 
       - name: Build OpenWrt APKs and plugins
         shell: bash
         env:
           CARGO_BUILD_JOBS: 4
           OPENWRT_MAKE_JOBS: 4
-        run: |
-          for arch in x86_64 aarch64_generic arm_cortex-a7_neon-vfpv4; do
-            bash build/openwrt/build.sh "$arch"
-          done
+        run: bash build/openwrt/build.sh "${{ matrix.arch }}"
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: one-kvm-openwrt-apk
+          name: one-kvm-openwrt-${{ matrix.arch }}-apk
           path: target/openwrt/one-kvm_*_*.apk
           if-no-files-found: error
           retention-days: 7
@@ -277,8 +284,8 @@ jobs:
       - name: Upload OpenWrt plugins
         uses: actions/upload-artifact@v4
         with:
-          name: one-kvm-openwrt-plugins
-          path: target/openwrt-release/plugins/*.onepkg
+          name: one-kvm-openwrt-${{ matrix.arch }}-plugins
+          path: target/openwrt-release/${{ matrix.arch }}/plugins/*.onepkg
           if-no-files-found: error
           retention-days: 7
 
@@ -337,8 +344,9 @@ jobs:
       - name: Download apk artifacts
         uses: actions/download-artifact@v4
         with:
-          name: one-kvm-openwrt-apk
+          pattern: one-kvm-openwrt-*-apk
           path: release-artifacts/openwrt
+          merge-multiple: true
 
       - name: Download plugin archive
         uses: actions/download-artifact@v8

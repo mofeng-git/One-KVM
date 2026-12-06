@@ -1,0 +1,37 @@
+Subject: [PATCH] Use portable C linkage declarations with musl
+
+The Rockchip headers do not need glibc's sys/cdefs.h. Use the standard
+C++ linkage guard in the bundled Android hardware header instead.
+
+--- a/include/drmrga.h
++++ b/include/drmrga.h
+@@ -21,7 +21,6 @@
+
+ #include <stdint.h>
+ #include <errno.h>
+-#include <sys/cdefs.h>
+
+ #include "rga.h"
+
+--- a/core/3rdparty/android_hal/hardware/hardware_rockchip.h
++++ b/core/3rdparty/android_hal/hardware/hardware_rockchip.h
+@@ -3,7 +3,9 @@
+
+ #include "stdio.h"
+
+-__BEGIN_DECLS
++#ifdef __cplusplus
++extern "C" {
++#endif
+
+ #define HWC_BLENDING_DIM            0x0805
+ #define HWC_BLENDING_CLEAR_HOLE     0x0806
+@@ -81,5 +83,7 @@
+     HAL_PIXEL_FORMAT_YUV444_10BIT_RFBC  = 0x205,
+ } rk_pixel_format_t;
+
+-__END_DECLS
++#ifdef __cplusplus
++}
++#endif
+ #endif // LIBHARDWARE_HARDWARE_ROCKCHIP_H

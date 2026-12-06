@@ -7,6 +7,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+source "$SCRIPT_DIR/linux-features.sh"
 
 # Supported architectures (Rust target)
 ARCH_MAP=(
@@ -19,13 +20,7 @@ ARCH_MAP=(
 build_arch() {
     local rust_target="$1"
     local feature_args=()
-    if [[ "${ONE_KVM_FEATURES+x}" ]]; then
-        feature_args+=(--no-default-features)
-        if [[ -n "$ONE_KVM_FEATURES" ]]; then feature_args+=(--features "$ONE_KVM_FEATURES"); fi
-    fi
-    case "$rust_target" in
-        aarch64-*|armv7-*) feature_args+=(--features rkmpp) ;;
-    esac
+    select_linux_features "$rust_target"
 
     case "${CHINAMIRRO:-}" in
         1|true|TRUE|yes|YES|on|ON)
