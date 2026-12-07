@@ -17,6 +17,7 @@ if [[ "$architecture" == arm64 || "$architecture" == armv7 ]]; then
     fi
     (
         cd rkmpp
+        patch -p1 < "$script_dir/patches/rkmpp-allow-system-heaps.patch"
         cmake -S . -B build "${cmake_target[@]}" "-DCMAKE_INSTALL_PREFIX=$prefix" \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TEST=OFF "${mpp_flags[@]}"
         cd build
@@ -89,6 +90,9 @@ if [[ -n "${OPENWRT_CROSS:-}" && "$architecture" != x86_64 ]]; then
     hardware+=(--disable-autodetect --pkg-config-flags=--static)
 fi
 checkout nyanmisaka/ffmpeg-rockchip.git "$FFMPEG_ROCKCHIP_REV" "$build_dir/ffmpeg-build/ffmpeg-rockchip"
+if [[ "$architecture" == arm64 || "$architecture" == armv7 ]]; then
+    patch -p1 < "$script_dir/patches/ffmpeg-rkmpp-buffer-error-log.patch"
+fi
 if [[ -n "$triplet" ]]; then
     patch_file=/tmp/ffmpeg-v4l2-size.patch
     if [[ -n "${OPENWRT_CROSS:-}" ]]; then

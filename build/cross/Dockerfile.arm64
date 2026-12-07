@@ -97,6 +97,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Shared native recipes; architecture and system dependencies stay in this image.
 COPY build/cross/versions.env build/cross/build-*.sh build/cross/libyuv-pkgconfig.sh /opt/one-kvm-cross/
+COPY build/cross/patches/rkmpp-allow-system-heaps.patch build/cross/patches/ffmpeg-rkmpp-buffer-error-log.patch /opt/one-kvm-cross/patches/
 COPY build/cross/patches/0001-v4l2-m2m-reject-undersized-encoder-format.patch /tmp/ffmpeg-v4l2-size.patch
 RUN bash /opt/one-kvm-cross/build-native.sh arm64 jpeg
 RUN bash /opt/one-kvm-cross/build-native.sh arm64 yuv
