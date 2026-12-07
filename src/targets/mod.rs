@@ -5,6 +5,7 @@
 //! settings and the running services over to another target.
 
 pub mod plan;
+pub mod power;
 pub mod resolve;
 pub mod switch;
 
