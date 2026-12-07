@@ -219,6 +219,23 @@ pub enum SystemEvent {
         ttyd: TtydDeviceInfo,
     },
 
+    /// Switching the active target computer has started.
+    #[serde(rename = "target.switching")]
+    TargetSwitching {
+        from_id: Option<String>,
+        to_id: String,
+    },
+
+    /// The active target computer changed, or a switch failed (`error` set,
+    /// `active_id` unchanged).
+    #[serde(rename = "target.changed")]
+    TargetChanged {
+        active_id: Option<String>,
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+
     #[serde(rename = "error")]
     Error { message: String },
 }
@@ -241,6 +258,8 @@ pub(crate) const EXACT_EVENT_TOPICS: &[&str] = &[
     "msd.upload_progress",
     "msd.download_progress",
     "system.device_info",
+    "target.switching",
+    "target.changed",
     "error",
 ];
 
@@ -263,6 +282,8 @@ impl SystemEvent {
             Self::MsdUploadProgress { .. } => "msd.upload_progress",
             Self::MsdDownloadProgress { .. } => "msd.download_progress",
             Self::DeviceInfo { .. } => "system.device_info",
+            Self::TargetSwitching { .. } => "target.switching",
+            Self::TargetChanged { .. } => "target.changed",
             Self::Error { .. } => "error",
         }
     }
@@ -410,6 +431,15 @@ mod tests {
                     available: false,
                     running: false,
                 },
+            },
+            SystemEvent::TargetSwitching {
+                from_id: None,
+                to_id: String::new(),
+            },
+            SystemEvent::TargetChanged {
+                active_id: None,
+                name: None,
+                error: None,
             },
             SystemEvent::Error {
                 message: String::new(),

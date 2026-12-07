@@ -34,6 +34,7 @@ pub struct ConfigApplyLocks {
     pub audio: Arc<Mutex<()>>,
     pub atx: Arc<Mutex<()>>,
     pub watchdog: Arc<Mutex<()>>,
+    pub target: Arc<Mutex<()>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +52,7 @@ impl ConfigApplyLocks {
             audio: Arc::new(Mutex::new(())),
             atx: Arc::new(Mutex::new(())),
             watchdog: Arc::new(Mutex::new(())),
+            target: Arc::new(Mutex::new(())),
         }
     }
 }

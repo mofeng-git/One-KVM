@@ -245,6 +245,25 @@ async fn load_runtime_config(
     let mut config = (*config_store.get()).clone();
     config.apply_platform_defaults();
     normalize_msd_config(data_dir, &config_store, &mut config).await?;
+    if config.targets.is_some() {
+        // Device numbering may have changed since the last run: re-resolve the
+        // active target's devices before any service opens them.
+        crate::targets::prepare_boot_config(&mut config);
+        let (video, hid, audio, atx) = (
+            config.video.clone(),
+            config.hid.clone(),
+            config.audio.clone(),
+            config.atx.clone(),
+        );
+        config_store
+            .update(|stored| {
+                stored.video = video;
+                stored.hid = hid;
+                stored.audio = audio;
+                stored.atx = atx;
+            })
+            .await?;
+    }
 
     Ok((db, config_store, config))
 }

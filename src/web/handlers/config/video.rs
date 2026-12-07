@@ -52,6 +52,7 @@ pub async fn update_video_config(
     let new_video_config = state.config.get().video.clone();
 
     apply_video_config(&state, &new_video_config).await?;
+    crate::targets::sync_active_target(&state.config).await;
 
     Ok(Json(new_video_config))
 }
