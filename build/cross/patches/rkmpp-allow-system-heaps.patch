@@ -1,0 +1,21 @@
+--- a/osal/mpp_runtime.c
++++ b/osal/mpp_runtime.c
+@@ -86,11 +86,13 @@ static void mpp_rt_srv_init()
+     srv->allocator_valid[MPP_BUFFER_TYPE_NORMAL] = 1;
+     srv->allocator_valid[MPP_BUFFER_TYPE_ION] = !access("/dev/ion", F_OK | R_OK | W_OK);
+     srv->allocator_valid[MPP_BUFFER_TYPE_DRM] = !access("/dev/dri/card0", F_OK | R_OK | W_OK);
+-    srv->allocator_valid[MPP_BUFFER_TYPE_DMA_HEAP] = !access("/dev/dma_heap/system", F_OK | R_OK) &&
+-                                                     !access("/dev/dma_heap/system-dma32", F_OK | R_OK) &&
+-                                                     !access("/dev/dma_heap/system-uncached", F_OK | R_OK) &&
+-                                                     !access("/dev/dma_heap/system-uncached-dma32", F_OK | R_OK);
++    // The DMA heap allocator can fall back between regular and DMA32 heaps.
++    srv->allocator_valid[MPP_BUFFER_TYPE_DMA_HEAP] =
++        (!access("/dev/dma_heap/system", R_OK) &&
++         !access("/dev/dma_heap/system-uncached", R_OK)) ||
++        (!access("/dev/dma_heap/system-dma32", R_OK) &&
++         !access("/dev/dma_heap/system-uncached-dma32", R_OK));
+-
++
+     if (!srv->allocator_valid[MPP_BUFFER_TYPE_ION] &&
+         !srv->allocator_valid[MPP_BUFFER_TYPE_DRM] &&
+         !srv->allocator_valid[MPP_BUFFER_TYPE_DMA_HEAP]) {

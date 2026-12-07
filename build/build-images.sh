@@ -7,6 +7,8 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+cd "$PROJECT_DIR"
+source "$SCRIPT_DIR/linux-features.sh"
 
 # Supported architectures (Rust target)
 ARCH_MAP=(
@@ -18,14 +20,8 @@ ARCH_MAP=(
 # Build for specific architecture using cross
 build_arch() {
     local rust_target="$1"
-    local feature_args=()
-    if [[ "${ONE_KVM_FEATURES+x}" ]]; then
-        feature_args+=(--no-default-features)
-        if [[ -n "$ONE_KVM_FEATURES" ]]; then feature_args+=(--features "$ONE_KVM_FEATURES"); fi
-    fi
-    case "$rust_target" in
-        aarch64-*|armv7-*) feature_args+=(--features rkmpp) ;;
-    esac
+    local feature_args=() cross_env=()
+    select_linux_features "$rust_target"
 
     case "${CHINAMIRRO:-}" in
         1|true|TRUE|yes|YES|on|ON)
@@ -39,22 +35,34 @@ build_arch() {
             cross_build_opts="$cross_build_opts --build-arg HTTP_PROXY= --build-arg HTTPS_PROXY= --build-arg ALL_PROXY= --build-arg NO_PROXY="
             cross_build_opts="$cross_build_opts --build-arg http_proxy= --build-arg https_proxy= --build-arg all_proxy= --build-arg no_proxy="
             echo "=== China mirror acceleration: enabled ==="
-            echo "=== Building: $rust_target (via cross with custom Dockerfile) ==="
-            env \
-                CROSS_BUILD_OPTS="$cross_build_opts" \
-                CARGO_SOURCE_CRATES_IO_REPLACE_WITH=cn-mirror \
-                CARGO_SOURCE_CN-MIRROR_REGISTRY="$crates_sparse" \
-                CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse \
-                CARGO_NET_GIT_FETCH_WITH_CLI=true \
-                RUSTUP_DIST_SERVER="$rust_dist" \
-                RUSTUP_UPDATE_ROOT="$rust_root" \
-                cross build --release --locked -j16 --target "$rust_target" "${feature_args[@]}"
-            return
+            cross_env=(
+                "CROSS_BUILD_OPTS=$cross_build_opts"
+                CARGO_SOURCE_CRATES_IO_REPLACE_WITH=cn-mirror
+                "CARGO_SOURCE_CN-MIRROR_REGISTRY=$crates_sparse"
+                CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse
+                CARGO_NET_GIT_FETCH_WITH_CLI=true
+                "RUSTUP_DIST_SERVER=$rust_dist"
+                "RUSTUP_UPDATE_ROOT=$rust_root"
+            )
             ;;
     esac
 
     echo "=== Building: $rust_target (via cross with custom Dockerfile) ==="
-    cross build --release --locked -j16 --target "$rust_target" "${feature_args[@]}"
+    if [[ "${ONE_KVM_BUILD_DEB:-0}" == 1 && "$rust_target" == aarch64-unknown-linux-gnu ]]; then
+        if [[ ! -d build/.cedarc-v2.0 ]]; then
+            git clone --depth 1 --branch aiot-linux-v1.5.0 \
+                https://gitlab.com/tina5.0_aiot/media/cedarc-release/libcedarc_v2.0.git build/.cedarc-v2.0
+        fi
+        # The hwcodec build script runs from libs/hwcodec inside the Cross container.
+        cross_env+=(ONE_KVM_ALLWINNER_SOURCE_DIR=../../build/.cedarc-v2.0)
+        local release_dir="target/$rust_target/release"
+        mkdir -p "$release_dir"
+        env "${cross_env[@]}" cross build --release --locked -j16 --target "$rust_target" \
+            "${feature_args[@]}" --features allwinner --message-format=json-render-diagnostics \
+            > "$release_dir/deb-build.jsonl"
+    else
+        env "${cross_env[@]}" cross build --release --locked -j16 --target "$rust_target" "${feature_args[@]}"
+    fi
 }
 
 # Main

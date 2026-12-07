@@ -76,6 +76,8 @@ jobs:
         run: cargo install cross --version 0.2.5 --locked
 
       - name: Build linux binary
+        env:
+          ONE_KVM_BUILD_DEB: '1'
         run: bash build/build-images.sh
 
       - name: Package deb
@@ -224,7 +226,7 @@ jobs:
     name: OpenWrt
     runs-on: ubuntu-24.04
     needs: frontend
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
 
@@ -241,7 +243,7 @@ jobs:
       - name: Install SDK and native build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake file gawk gettext libclang-dev libncurses-dev libssl-dev nasm ninja-build pkgconf rsync unzip wget xsltproc zlib1g-dev zstd
+          sudo apt-get install -y build-essential clang cmake file gawk gettext libclang-dev libncurses-dev libssl-dev meson nasm ninja-build pkgconf rsync unzip wget xsltproc zlib1g-dev zstd
 
       - name: Cache OpenWrt SDK archives
         uses: actions/cache@v4
@@ -253,7 +255,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: openwrt-release
-          key: ${{ hashFiles('build/openwrt/build.sh', 'build/cross/**') }}
+          key: ${{ hashFiles('build/openwrt/build.sh', 'build/linux-features.sh', 'build/cross/**') }}
           workspaces: ". -> target/openwrt-release"
 
       - name: Build OpenWrt APKs and plugins
@@ -262,7 +264,7 @@ jobs:
           CARGO_BUILD_JOBS: 4
           OPENWRT_MAKE_JOBS: 4
         run: |
-          for arch in x86_64 aarch64_generic arm_cortex-a7_neon-vfpv4; do
+          for arch in x86_64 aarch64_generic arm_cortex-a5_vfpv4; do
             bash build/openwrt/build.sh "$arch"
           done
 

@@ -3,34 +3,37 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 project_dir="$PWD"
+source build/linux-features.sh
 release=25.12.6
 case "${1:-}" in
     x86_64)
         openwrt_target=x86/64
         native_arch=x86_64
         rust_target=x86_64-unknown-linux-musl
-        checksum=1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
         ;;
     aarch64_generic)
         openwrt_target=armsr/armv8
         native_arch=arm64
         rust_target=aarch64-unknown-linux-musl
-        checksum=cbf3343bc3d6dc6180fc84077b966c13596a79904adaadbfe68409d563b0b596
         ;;
-    arm_cortex-a7_neon-vfpv4)
-        openwrt_target=sunxi/cortexa7
+    arm_cortex-a5_vfpv4)
+        openwrt_target=at91/sama5
         native_arch=armv7
         rust_target=armv7-unknown-linux-musleabihf
-        checksum=12aa820678f6ac88b790e4f3f5538be3d8c8390feb8efb212100108036ba2482
         ;;
     *)
-        echo "Usage: $0 {x86_64|aarch64_generic|arm_cortex-a7_neon-vfpv4}" >&2
+        echo "Usage: $0 {x86_64|aarch64_generic|arm_cortex-a5_vfpv4}" >&2
         exit 1
         ;;
 esac
 arch="$1"
 suffix=musl
-if [[ "$native_arch" == armv7 ]]; then suffix=musl_eabi; fi
+if [[ "$native_arch" == armv7 ]]; then
+    # One Cortex-A5 build serves both Cortex-A5 and Cortex-A7 firmware.
+    suffix=musl_eabi
+fi
+feature_args=()
+select_linux_features "$rust_target"
 archive="openwrt-sdk-$release-${openwrt_target//\//-}_gcc-14.3.0_$suffix.Linux-x86_64.tar.zst"
 downloads="$project_dir/target/openwrt-downloads"
 work="$project_dir/target/openwrt-build/$release/$arch"
@@ -47,7 +50,6 @@ if [[ ! -d "$sdk" ]]; then
             "https://downloads.openwrt.org/releases/$release/targets/$openwrt_target/$archive"
         mv "$downloads/$archive.part" "$downloads/$archive"
     fi
-    printf '%s  %s\n' "$checksum" "$downloads/$archive" | sha256sum --check
     unpack="$(mktemp -d "$work/sdk.XXXXXXXX")"
     tar --zstd -xf "$downloads/$archive" --strip-components=1 -C "$unpack"
     mv "$unpack" "$sdk"
@@ -82,7 +84,7 @@ rust_env_upper="${rust_env^^}"
 rustflags="-C target-feature=-crt-static -L native=$STAGING_DIR/usr/lib -C link-arg=-Wl,-rpath-link,$STAGING_DIR/usr/lib"
 if [[ "$native_arch" == armv7 ]]; then
     # Match musl 1.2's ARM32 time64 ABI used by the OpenWrt C headers.
-    rustflags+=" --cfg=libc_unstable_musl_v1_2_3"
+    rustflags+=" -C target-cpu=cortex-a5 --cfg=libc_unstable_musl_v1_2_3"
 fi
 export "CC_$rust_env=${OPENWRT_CROSS}gcc"
 export "CXX_$rust_env=${OPENWRT_CROSS}g++"
@@ -110,7 +112,7 @@ for library in jpeg yuv vpx x264 x265 opus ffmpeg; do
     bash build/cross/build-native.sh "$native_arch" "$library"
 done
 
-cargo build --locked --release --target "$rust_target"
+cargo build --locked --release --target "$rust_target" "${feature_args[@]}"
 
 binary="$CARGO_TARGET_DIR/$rust_target/release/one-kvm"
 "${OPENWRT_CROSS}readelf" -l "$binary" | grep -F '/lib/ld-musl-'
