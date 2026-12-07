@@ -7,6 +7,7 @@ pub mod net;
 #[cfg(not(unix))]
 #[path = "net_disabled.rs"]
 pub mod net;
+pub mod recovery;
 pub mod serial;
 pub mod throttle;
 pub mod tls;
