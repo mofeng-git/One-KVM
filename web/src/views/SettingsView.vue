@@ -8,7 +8,10 @@ import UpdateSettingsCard from '@/components/UpdateSettingsCard.vue'
 import AccountSettings from '@/components/AccountSettings.vue'
 import WatchdogControl from '@/components/WatchdogControl.vue'
 import UsbDevicesCard from '@/components/UsbDevicesCard.vue'
+import TargetSettings from '@/components/TargetSettings.vue'
 import AtxBindingsForm from '@/components/AtxBindingsForm.vue'
+import TargetComputerSettings from '@/components/TargetComputerSettings.vue'
+import TargetModeControl from '@/components/TargetModeControl.vue'
 import DeviceDiagnosticsSettings from '@/components/DeviceDiagnosticsSettings.vue'
 import VideoSettings from '@/components/VideoSettings.vue'
 import SystemDeviceControls from '@/components/SystemDeviceControls.vue'
@@ -22,6 +25,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useSystemStore } from '@/stores/system'
 import { useConfigStore } from '@/stores/config'
+import { useTargetsStore } from '@/stores/targets'
 import {
   configApi,
   otgNetworkApi,
@@ -130,6 +134,8 @@ import {
   PanelTop,
   PanelLeft,
   GalleryHorizontalEnd,
+  MonitorSmartphone,
+  Layers,
 } from 'lucide-vue-next'
 
 const { t, te, locale } = useI18n()
@@ -137,6 +143,7 @@ const route = useRoute()
 const router = useRouter()
 const systemStore = useSystemStore()
 const configStore = useConfigStore()
+const targetsStore = useTargetsStore()
 const featureVisibility = useFeatureVisibility()
 const { theme, setTheme } = useTheme()
 const { consoleLayout, setConsoleLayout } = useConsoleLayout()
@@ -163,6 +170,8 @@ const SETTINGS_SECTION_IDS = [
   'network',
   'video',
   'hid',
+  'mode',
+  'targets',
   'atx',
   'environment',
   'other',
@@ -173,7 +182,10 @@ const SETTINGS_SECTION_IDS = [
   'plugin-management',
   'about',
 ] as const
-type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number] | `plugin-menu-${string}`
+type SettingsSectionId =
+  | (typeof SETTINGS_SECTION_IDS)[number]
+  | `plugin-menu-${string}`
+  | `target-${string}`
 const SETTINGS_SECTION_ID_SET = new Set<string>(SETTINGS_SECTION_IDS)
 
 const pluginStore = usePluginPolling()
@@ -215,6 +227,7 @@ const navGroups = computed(() => [
     id: 'system',
     title: t('settings.system'),
     items: [
+      { id: 'mode', label: t('settings.mode'), icon: Layers },
       { id: 'video', label: t('settings.video'), icon: Monitor },
       { id: 'hid', label: t('settings.hid'), icon: Keyboard },
       { id: 'atx', label: t('settings.atx'), icon: Power },
@@ -222,6 +235,20 @@ const navGroups = computed(() => [
       { id: 'other', label: t('settings.other'), icon: Wrench },
     ],
   },
+  ...(targetsStore.enabled ? [{
+    id: 'computers',
+    title: t('settings.targets'),
+    items: [
+      { id: 'targets', label: t('targets.manage'), icon: MonitorSmartphone },
+      ...(targetsStore.enabled
+        ? targetsStore.items.map(item => ({
+          id: `target-${item.target.id}`,
+          label: item.target.name,
+          icon: Monitor,
+        }))
+        : []),
+    ],
+  }] : []),
   {
     id: 'extensions',
     title: t('settings.extensions'),
@@ -278,7 +305,9 @@ function sectionSubtitleKey(id: string): string {
 }
 
 function isSettingsSectionId(value: string): value is SettingsSectionId {
-  return SETTINGS_SECTION_ID_SET.has(value) || /^plugin-menu-[a-z][a-z0-9_-]{0,63}$/.test(value)
+  return SETTINGS_SECTION_ID_SET.has(value)
+    || /^plugin-menu-[a-z][a-z0-9_-]{0,63}$/.test(value)
+    || /^target-[a-z0-9]{1,32}$/.test(value)
 }
 
 function selectSection(id: string) {
@@ -298,6 +327,12 @@ function normalizeSettingsSection(value: unknown): SettingsSectionId | null {
 }
 
 function ensureVisibleSection() {
+  if ((activeSection.value === 'targets' || activeSection.value.startsWith('target-'))
+      && targetsStore.loaded
+      && !navGroups.value.some(group => group.items.some(item => item.id === activeSection.value))) {
+    selectSection('mode')
+    return
+  }
   if (pluginStore.loaded
       && (activeSection.value === 'ext-remote-access' || activeSection.value.startsWith('plugin-menu-'))
       && !pluginSections.value.has(activeSection.value)) {
@@ -323,6 +358,9 @@ async function loadSectionData(section: SettingsSectionId) {
       await Promise.all([loadHidConfig(), loadAtxConfig(), loadAtxDevices()])
       return
     case 'environment':
+      return
+    case 'mode':
+    case 'targets':
       return
     case 'other':
       return
@@ -1383,7 +1421,10 @@ onMounted(async () => {
     activeSection.value = initialSection
   }
 
-  await systemStore.fetchSystemInfo()
+  await Promise.all([
+    systemStore.fetchSystemInfo(),
+    targetsStore.load().catch(() => {}),
+  ])
   ensureVisibleSection()
   await loadSectionData(activeSection.value)
 
@@ -1392,6 +1433,7 @@ onMounted(async () => {
 watch(
   () => config.value.hid_backend,
   () => {
+    void targetsStore.load().catch(() => {})
     if (usesCh9329(config.value.hid_backend)) {
       void loadCh9329Descriptor()
     } else {
@@ -1645,8 +1687,12 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <!-- HID Section -->
           <div v-show="activeSection === 'hid'" class="space-y-4">
+            <Alert v-if="targetsStore.enabled">
+              <MonitorSmartphone class="size-4" />
+              <AlertDescription>{{ t('targets.perComputerHid') }}</AlertDescription>
+            </Alert>
             <HidDeviceSettings
-              v-if="activeSection === 'hid'"
+              v-if="activeSection === 'hid' && !targetsStore.enabled"
               :active="activeSection === 'hid'"
               :dirty="hidFeaturesDirty"
               @applied="loadHidConfig"
@@ -2084,6 +2130,25 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <DeviceDiagnosticsSettings :active="activeSection === 'environment'" :hid-backend="config.hid_backend" />
 
+          <div v-show="activeSection === 'mode'" class="space-y-4">
+            <TargetModeControl @enabled="() => selectSection('targets')" />
+          </div>
+
+          <div v-show="activeSection === 'targets'" class="space-y-4">
+            <TargetSettings
+              :active="activeSection === 'targets'"
+              @open="(id: string) => selectSection(`target-${id}`)"
+            />
+          </div>
+
+          <div v-if="activeSection.startsWith('target-')" class="space-y-4">
+            <TargetComputerSettings
+              :key="activeSection"
+              :target-id="activeSection.slice('target-'.length)"
+              :active="true"
+            />
+          </div>
+
           <div v-show="activeSection === 'other'" class="space-y-4">
             <SystemDeviceControls />
             <WatchdogControl :active="activeSection === 'other'" />
@@ -2477,7 +2542,11 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <!-- ATX Section -->
           <div v-show="activeSection === 'atx'" class="space-y-4">
-            <Card>
+            <Alert v-if="targetsStore.enabled">
+              <MonitorSmartphone class="size-4" />
+              <AlertDescription>{{ t('targets.perComputerAtx') }}</AlertDescription>
+            </Alert>
+            <Card v-if="!targetsStore.enabled">
               <CardHeader class="settings-card-heading"
                 ><CardTitle :help="t('settingsUi.featuresHelp')">{{
                   t('settings.atxPowerManagement')
