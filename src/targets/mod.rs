@@ -21,6 +21,10 @@ use crate::state::AppState;
 pub use plan::{ensure_seeded, new_target_id, validate_target, Activation, TargetChanges};
 pub use resolve::DeviceRoots;
 
+/// Late-bound reference to the application state, for services created
+/// before `AppState` exists (e.g. the MCP worker).
+pub type AppHandle = std::sync::Arc<std::sync::OnceLock<std::sync::Weak<AppState>>>;
+
 /// Find a target by id, or by name (case-insensitive) when the name is unique.
 pub fn find_by_id_or_name(config: &AppConfig, query: &str) -> Result<TargetConfig> {
     let targets = config

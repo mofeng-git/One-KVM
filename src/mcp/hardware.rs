@@ -23,9 +23,31 @@ pub(super) enum PowerAction {
     Reset,
 }
 
+impl From<PowerAction> for crate::atx::AtxAction {
+    fn from(action: PowerAction) -> Self {
+        match action {
+            PowerAction::PressShort => Self::Short,
+            PowerAction::PressLong => Self::Long,
+            PowerAction::Reset => Self::Reset,
+        }
+    }
+}
+
 pub(super) enum HardwareCommand {
     Power(PowerAction),
-    Wake(String),
+    TargetPower {
+        target: String,
+        action: PowerAction,
+    },
+    Wake {
+        mac_address: String,
+        interface: Option<String>,
+    },
+    ListTargets,
+    SwitchTarget {
+        target: String,
+        force: bool,
+    },
     ListMedia,
     MountMedia {
         image_id: String,
@@ -43,6 +65,8 @@ pub(crate) struct McpHardware {
     pub msd: Arc<RwLock<Option<crate::msd::MsdController>>>,
     #[cfg(unix)]
     pub otg_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Application state for target switching, bound after start-up.
+    pub app: crate::targets::AppHandle,
 }
 
 fn atx_json(state: AtxState) -> Value {
@@ -52,6 +76,41 @@ fn atx_json(state: AtxState) -> Value {
         "power_status": state.power_status, "led_supported": state.led_supported,
         "hdd_status": state.hdd_status, "hdd_supported": state.hdd_supported,
     })
+}
+
+/// The active target in multi-target mode, `null` otherwise.
+fn active_target_json(config: &crate::config::AppConfig) -> Value {
+    config
+        .targets
+        .as_ref()
+        .and_then(|targets| targets.active())
+        .map_or(Value::Null, |target| json!({"id": target.id, "name": target.name}))
+}
+
+/// Configured targets with the hardware each one uses.
+fn targets_json(config: &crate::config::AppConfig) -> Value {
+    let Some(targets) = config.targets.as_ref() else {
+        return json!({"success": true, "multi_target": false, "targets": []});
+    };
+    let roots = crate::targets::DeviceRoots::default();
+    let present = |path: &str| roots.kernel_path(path).is_some();
+    let items: Vec<Value> = targets
+        .items
+        .iter()
+        .map(|target| {
+            json!({
+                "id": target.id,
+                "name": target.name,
+                "active": targets.active_id.as_deref() == Some(target.id.as_str()),
+                "video_connected": target.video.device.as_deref().is_none_or(present),
+                "hid_backend": target.hid.backend,
+                "hid_connected": !target.hid.backend.uses_ch9329() || present(&target.hid.ch9329_port),
+                "atx": target.atx.enabled,
+                "wake_on_lan": target.wol.mac.is_some(),
+            })
+        })
+        .collect();
+    json!({"success": true, "multi_target": true, "active_id": targets.active_id, "targets": items})
 }
 
 pub(super) fn valid_image_id(id: &str) -> bool {
@@ -65,7 +124,8 @@ impl McpHardware {
             Some(controller) => controller.state().await,
             None => AtxState::default(),
         };
-        json!({"atx": atx_json(atx), "media": self.media_status().await})
+        json!({"atx": atx_json(atx), "media": self.media_status().await,
+            "target": active_target_json(&self.config.get())})
     }
 
     #[cfg(unix)]
@@ -131,8 +191,35 @@ impl McpHardware {
                     "atx": atx_json(controller.state().await)}),
                 )
             }
-            HardwareCommand::Wake(mac_address) => {
-                let interface = self.config.get().atx.wol_interface.clone();
+            HardwareCommand::ListTargets => Ok(targets_json(&self.config.get())),
+            HardwareCommand::TargetPower { target, action } => {
+                let app = self
+                    .app
+                    .get()
+                    .and_then(std::sync::Weak::upgrade)
+                    .ok_or_else(|| AppError::ServiceUnavailable("One-KVM is starting".into()))?;
+                let target = crate::targets::find_by_id_or_name(&self.config.get(), &target)?;
+                crate::targets::power::press(&app, &target.id, action.into()).await?;
+                Ok(json!({"success": true, "button_pulse_sent": true,
+                    "target": {"id": target.id, "name": target.name}}))
+            }
+            HardwareCommand::SwitchTarget { target, force } => {
+                let app = self
+                    .app
+                    .get()
+                    .and_then(std::sync::Weak::upgrade)
+                    .ok_or_else(|| AppError::ServiceUnavailable("One-KVM is starting".into()))?;
+                let id = crate::targets::find_by_id_or_name(&self.config.get(), &target)?.id;
+                let outcome = crate::targets::switch_target(&app, &id, force).await?;
+                Ok(json!({"success": true, "active": {"id": outcome.active.id,
+                    "name": outcome.active.name}, "warnings": outcome.warnings}))
+            }
+            HardwareCommand::Wake {
+                mac_address,
+                interface,
+            } => {
+                let interface =
+                    interface.unwrap_or_else(|| self.config.get().atx.wol_interface.clone());
                 let target = mac_address.clone();
                 tokio::task::spawn_blocking(move || {
                     crate::atx::send_wol(
@@ -238,6 +325,7 @@ impl McpHardware {
             msd: Arc::new(RwLock::new(None)),
             #[cfg(unix)]
             otg_lock: Arc::new(tokio::sync::Mutex::new(())),
+            app: Default::default(),
         }
     }
 }
@@ -324,5 +412,55 @@ mod tests {
         assert!(!value
             .to_string()
             .contains(&dir.path().to_string_lossy().to_string()));
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+    use crate::config::{AppConfig, HidBackend, TargetConfig, TargetsConfig};
+
+    #[test]
+    fn single_target_lists_nothing() {
+        let config = AppConfig::default();
+        assert_eq!(active_target_json(&config), Value::Null);
+        let listed = targets_json(&config);
+        assert_eq!(listed["multi_target"], false);
+        assert_eq!(listed["targets"], json!([]));
+    }
+
+    #[test]
+    fn lists_targets_and_the_active_one() {
+        let mut nuc = TargetConfig {
+            id: "a1".into(),
+            name: "NUC".into(),
+            ..Default::default()
+        };
+        nuc.hid.backend = HidBackend::Ch9329;
+        nuc.hid.ch9329_port = "/nonexistent/ttyUSB9".into();
+        let mut mac = TargetConfig {
+            id: "b2".into(),
+            name: "Mac".into(),
+            ..Default::default()
+        };
+        mac.hid.backend = HidBackend::Bluetooth;
+        mac.wol.mac = Some("AA:BB:CC:DD:EE:FF".into());
+        let config = AppConfig {
+            targets: Some(TargetsConfig {
+                items: vec![nuc, mac],
+                active_id: Some("b2".into()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(active_target_json(&config), json!({"id": "b2", "name": "Mac"}));
+        let listed = targets_json(&config);
+        assert_eq!(listed["multi_target"], true);
+        let targets = listed["targets"].as_array().unwrap();
+        assert_eq!(targets[0]["hid_connected"], false);
+        assert_eq!(targets[0]["active"], false);
+        assert_eq!(targets[1]["active"], true);
+        assert_eq!(targets[1]["hid_backend"], "bluetooth");
+        assert_eq!(targets[1]["hid_connected"], true);
+        assert_eq!(targets[1]["wake_on_lan"], true);
     }
 }

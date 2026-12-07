@@ -134,6 +134,8 @@ impl AppState {
         let atx = Arc::new(RwLock::new(atx));
         let config_apply_locks = ConfigApplyLocks::new();
         #[cfg(feature = "mcp")]
+        let app_handle: crate::targets::AppHandle = Default::default();
+        #[cfg(feature = "mcp")]
         let hardware = McpHardware {
             config: config.clone(),
             atx: atx.clone(),
@@ -142,6 +144,7 @@ impl AppState {
             msd: msd.clone(),
             #[cfg(unix)]
             otg_lock: config_apply_locks.otg.clone(),
+            app: app_handle.clone(),
         };
         #[cfg(feature = "mcp")]
         let mcp = McpService::new(
@@ -151,7 +154,7 @@ impl AppState {
             hardware,
         );
         let redfish_sessions = SessionStore::new(config.get().auth.session_timeout_secs as i64);
-        Arc::new(Self {
+        let state = Arc::new(Self {
             redfish_sessions,
             db,
             config,
@@ -182,7 +185,10 @@ impl AppState {
             data_dir,
             #[cfg(unix)]
             uac_playback,
-        })
+        });
+        #[cfg(feature = "mcp")]
+        let _ = app_handle.set(Arc::downgrade(&state));
+        state
     }
 
     pub fn data_dir(&self) -> &std::path::PathBuf {

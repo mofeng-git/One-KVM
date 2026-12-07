@@ -33,12 +33,28 @@ pub struct ActionsParams {
 pub struct PowerParams {
     /// Physical ATX button: short power press, long power press (force off), or reset.
     action: PowerAction,
+    /// Target computer id or name from one_kvm_list_targets. Defaults to the
+    /// active target. Other targets are pressed directly, without switching.
+    target: Option<String>,
 }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WakeParams {
-    /// Target MAC address, e.g. AA:BB:CC:DD:EE:FF. Uses the configured WOL interface.
-    mac_address: String,
+    /// MAC address, e.g. AA:BB:CC:DD:EE:FF. Uses the configured WOL interface.
+    /// Give either this or `target`.
+    mac_address: Option<String>,
+    /// Target computer id or name from one_kvm_list_targets; uses its stored
+    /// MAC address and interface. Give either this or `mac_address`.
+    target: Option<String>,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SwitchTargetParams {
+    /// Target computer id or name from one_kvm_list_targets.
+    target: String,
+    /// Switch even if the target's capture device or HID cable is not connected.
+    #[serde(default)]
+    force: bool,
 }
 fn default_true() -> bool {
     true
@@ -78,7 +94,7 @@ impl McpTools {
 impl McpTools {
     #[tool(
         name = "one_kvm_get_status",
-        description = "Get One-KVM video signal, current resolution, HID capabilities and global queue length."
+        description = "Get One-KVM video signal, current resolution, HID capabilities, the active target computer (multi-target mode) and global queue length."
     )]
     async fn status(&self) -> CallToolResult {
         self.service.call(Command::Status).await
@@ -112,27 +128,86 @@ impl McpTools {
 
     #[tool(
         name = "one_kvm_power",
-        description = "Press a configured physical ATX button: press_short, press_long (force off), or reset. Inspect ATX availability with one_kvm_get_status first. Success means the button pulse was sent, not that the target OS completed startup/shutdown. LED state is unknown when not wired. Uses the global FIFO and rate limit; never automatically repeat power operations."
+        description = "Press a configured physical ATX button: press_short, press_long (force off), or reset. In multi-target mode, pass target to press another computer's button without switching to it. Inspect ATX availability with one_kvm_get_status first. Success means the button pulse was sent, not that the target OS completed startup/shutdown. LED state is unknown when not wired. Uses the global FIFO and rate limit; never automatically repeat power operations."
     )]
     async fn power(&self, Parameters(params): Parameters<PowerParams>) -> CallToolResult {
-        self.service
-            .call(Command::Hardware(HardwareCommand::Power(params.action)))
-            .await
+        let command = match params.target {
+            Some(target) => HardwareCommand::TargetPower {
+                target,
+                action: params.action,
+            },
+            None => HardwareCommand::Power(params.action),
+        };
+        self.service.call(Command::Hardware(command)).await
     }
 
     #[tool(
         name = "one_kvm_wake_on_lan",
-        description = "Send Wake-on-LAN magic packets to a MAC address, using One-KVM's configured network interface. Reports packet transmission, not successful startup. Does not require ATX wiring. Shares the global FIFO and rate limit."
+        description = "Send Wake-on-LAN magic packets to a MAC address, or to a target computer by id or name (using its stored MAC address), using One-KVM's configured network interface. Reports packet transmission, not successful startup. Does not require ATX wiring. Shares the global FIFO and rate limit."
     )]
     async fn wake(&self, Parameters(params): Parameters<WakeParams>) -> CallToolResult {
-        match crate::atx::normalize_wol_mac_address(&params.mac_address) {
-            Ok(mac) => {
+        let (mac, interface) = match (params.mac_address, params.target) {
+            (Some(mac), None) => (mac, None),
+            (None, Some(target)) => {
+                let config = self.service.config();
+                let target = match crate::targets::find_by_id_or_name(&config, &target) {
+                    Ok(target) => target,
+                    Err(error) => return failure("invalid_arguments", &error.to_string(), 0),
+                };
+                let Some(mac) = target.wol.mac else {
+                    return failure(
+                        "invalid_arguments",
+                        &format!("Target '{}' has no Wake-on-LAN MAC address", target.name),
+                        0,
+                    );
+                };
+                (mac, target.wol.interface)
+            }
+            _ => {
+                return failure(
+                    "invalid_arguments",
+                    "Give exactly one of mac_address or target",
+                    0,
+                )
+            }
+        };
+        match crate::atx::normalize_wol_mac_address(&mac) {
+            Ok(mac_address) => {
                 self.service
-                    .call(Command::Hardware(HardwareCommand::Wake(mac)))
+                    .call(Command::Hardware(HardwareCommand::Wake {
+                        mac_address,
+                        interface,
+                    }))
                     .await
             }
             Err(error) => failure("invalid_arguments", &error.to_string(), 0),
         }
+    }
+
+    #[tool(
+        name = "one_kvm_list_targets",
+        description = "List the target computers of a multi-target One-KVM: id, name, which one is active (receives screenshots and HID actions), whether its capture device and HID cable are connected, its HID backend, and whether ATX power control and Wake-on-LAN are set up. Returns multi_target=false and no targets on a single-target device."
+    )]
+    async fn list_targets(&self) -> CallToolResult {
+        self.service
+            .call(Command::Hardware(HardwareCommand::ListTargets))
+            .await
+    }
+
+    #[tool(
+        name = "one_kvm_switch_target",
+        description = "Make another target computer active by id or name from one_kvm_list_targets. Screenshots, HID actions and ATX power then apply to that computer. Releases held keys first and takes a few seconds; take a fresh screenshot afterwards. Refuses when the target's capture device or HID cable is missing unless force is true. Uses the global FIFO and rate limit."
+    )]
+    async fn switch_target(
+        &self,
+        Parameters(params): Parameters<SwitchTargetParams>,
+    ) -> CallToolResult {
+        self.service
+            .call(Command::Hardware(HardwareCommand::SwitchTarget {
+                target: params.target,
+                force: params.force,
+            }))
+            .await
     }
 
     #[tool(
@@ -197,7 +272,7 @@ impl ServerHandler for McpTools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(rmcp::model::Implementation::new("one-kvm", env!("CARGO_PKG_VERSION")))
-            .with_instructions("One-KVM controls a physical computer using video and HID. First inspect the screen, then execute short batches and observe again. The service has one global FIFO and rate limit; coordinate multiple operators externally.")
+            .with_instructions("One-KVM controls a physical computer using video and HID. First inspect the screen, then execute short batches and observe again. A multi-target One-KVM controls one of several computers at a time: check one_kvm_get_status or one_kvm_list_targets for the active one and use one_kvm_switch_target before acting on another. The service has one global FIFO and rate limit; coordinate multiple operators externally.")
     }
 }
 
