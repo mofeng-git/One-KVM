@@ -1,6 +1,7 @@
 pub mod config;
 pub mod devices;
 pub mod extensions;
+pub mod targets;
 #[cfg(feature = "terminal")]
 pub mod terminal;
 

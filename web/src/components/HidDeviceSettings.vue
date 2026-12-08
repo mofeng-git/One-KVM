@@ -14,7 +14,10 @@ import HidDriverForm from './HidDriverForm.vue'
 import HidDriverDialog from './HidDriverDialog.vue'
 import BluetoothHidSettings from './BluetoothHidSettings.vue'
 
-const props = defineProps<{ active: boolean; dirty?: boolean }>()
+const props = withDefaults(
+  defineProps<{ active: boolean; dirty?: boolean; showDriver?: boolean }>(),
+  { dirty: false, showDriver: true },
+)
 const emit = defineEmits<{ applied: []; discard: [] }>()
 const { t } = useI18n()
 const store = useConfigStore(),
@@ -93,7 +96,7 @@ async function reload() {
 }
 </script>
 <template>
-  <Card>
+  <Card v-if="showDriver">
     <CardHeader class="settings-card-heading"
       ><CardTitle :help="t('settingsUi.driverHelp')">{{ t('hidGuide.deviceTitle') }}</CardTitle>
       <div class="settings-card-actions">

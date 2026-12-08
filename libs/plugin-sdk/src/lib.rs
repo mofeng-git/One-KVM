@@ -35,6 +35,10 @@ pub enum Capability {
     Hid,
     Events,
     Images,
+    /// List target computers and switch the active one (multi-target mode).
+    /// Plugins that do not declare it are unaffected; One-KVM versions without
+    /// multi-target support reject manifests that request it.
+    Targets,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -227,6 +231,24 @@ pub struct VideoInfo {
     pub ready: bool,
 }
 
+/// A target computer of a multi-target One-KVM.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct TargetInfo {
+    pub id: String,
+    pub name: String,
+    /// Video, HID and audio currently go to this target.
+    pub active: bool,
+}
+
+/// Target computers. `multi_target` is false, and `targets` empty, on a
+/// single-target One-KVM.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct TargetList {
+    pub multi_target: bool,
+    pub active_id: Option<String>,
+    pub targets: Vec<TargetInfo>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct FrameHeader {
     pub codec: Codec,
@@ -271,6 +293,31 @@ pub enum Bitrate {
 #[cfg(test)]
 mod manifest_tests {
     use super::*;
+
+    #[test]
+    fn targets_capability_is_additive() {
+        let manifest = |capabilities: serde_json::Value| {
+            serde_json::from_value::<Manifest>(serde_json::json!({
+                "id": "example", "name": "Example", "abi": ABI, "version": "1",
+                "author": "a", "os": "linux", "arch": "arm", "menu": "remote_access",
+                "capabilities": capabilities,
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            manifest(serde_json::json!(["video", "hid"])).capabilities,
+            vec![Capability::Video, Capability::Hid]
+        );
+        assert_eq!(
+            manifest(serde_json::json!(["hid", "targets"])).capabilities,
+            vec![Capability::Hid, Capability::Targets]
+        );
+        let single: TargetList = serde_json::from_value(serde_json::json!({
+            "multi_target": false, "active_id": null, "targets": []
+        }))
+        .unwrap();
+        assert_eq!(single, TargetList::default());
+    }
 
     #[test]
     fn reads_manifest_metadata_and_menu_declarations() {

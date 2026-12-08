@@ -30,6 +30,11 @@ import type {
   WebConfigUpdate,
   WatchdogConfigResponse,
   WatchdogConfigUpdate,
+  TargetActivateResponse,
+  TargetConfig,
+  TargetRequest,
+  TargetsResponse,
+  TargetWakeResponse,
 } from '@/types/generated'
 
 import { request } from './request'
@@ -55,6 +60,44 @@ export const authConfigApi = {
     request<AuthConfig>('/config/auth', {
       method: 'PATCH',
       body: JSON.stringify(config),
+    }),
+}
+
+export const targetsApi = {
+  list: () => request<TargetsResponse>('/targets'),
+
+  create: (target: TargetRequest) =>
+    request<TargetConfig>('/targets', {
+      method: 'POST',
+      body: JSON.stringify(target),
+    }),
+
+  update: (id: string, target: TargetRequest) =>
+    request<TargetActivateResponse>(`/targets/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(target),
+    }),
+
+  remove: (id: string) =>
+    request<TargetsResponse>(`/targets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  activate: (id: string, force = false) =>
+    request<TargetActivateResponse>(
+      `/targets/${encodeURIComponent(id)}/activate${force ? '?force=true' : ''}`,
+      { method: 'POST' },
+    ),
+
+  setMode: (enabled: boolean) =>
+    request<TargetsResponse>('/targets/mode', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  wake: (id: string) =>
+    request<TargetWakeResponse>(`/targets/${encodeURIComponent(id)}/wake`, {
+      method: 'POST',
     }),
 }
 
