@@ -116,6 +116,12 @@ use tokio::task::JoinHandle;
 
 const HID_EVENT_QUEUE_CAPACITY: usize = 64;
 const HID_EVENT_SEND_TIMEOUT_MS: u64 = 30;
+const OTG_MOUSE_WRITE_TIMEOUT: &str = "mouse_write_timeout";
+
+fn is_mouse_write_timeout(error: &AppError) -> bool {
+    matches!(error, AppError::HidError { backend, error_code, .. }
+        if backend == "otg" && error_code == OTG_MOUSE_WRITE_TIMEOUT)
+}
 
 #[derive(Debug)]
 enum QueuedHidEvent {
@@ -589,10 +595,16 @@ impl HidController {
                                 }
                                 futures::executor::block_on(active_backend.send_mouse(event))
                             }).await;
-                            if !matches!(result, Ok(Ok(()))) {
-                                jiggler.lock().failed(generation, std::time::Instant::now());
-                                warn!("Mouse jiggler movement failed: {:?}", result);
-                                rx.delivery_failed().await;
+                            match result {
+                                Ok(Ok(())) => {}
+                                Ok(Err(error)) if is_mouse_write_timeout(&error) => {
+                                    jiggler.lock().failed(generation, std::time::Instant::now());
+                                }
+                                failure => {
+                                    jiggler.lock().failed(generation, std::time::Instant::now());
+                                    warn!("Mouse jiggler movement failed: {:?}", failure);
+                                    rx.delivery_failed().await;
+                                }
                             }
                         }
                         // Keep an absolute deadline: periodic backend status
@@ -607,21 +619,27 @@ impl HidController {
                     event_queue::Work::Reset => {
                         let result =
                             process_hid_event(QueuedHidEvent::Reset, &backend, &jiggler).await;
-                        if let Err(ref error) = result {
-                            warn!(
-                                "HID recovery release failed; input remains blocked: {}",
-                                error
-                            );
-                        }
-                        rx.reset_completed(result.is_ok()).await;
+                        let recovered = match result {
+                            Ok(()) => true,
+                            Err(error) if is_mouse_write_timeout(&error) => true,
+                            Err(error) => {
+                                warn!(
+                                    "HID recovery release failed; input remains blocked: {error}"
+                                );
+                                false
+                            }
+                        };
+                        rx.reset_completed(recovered).await;
                     }
                     event_queue::Work::Event(event) => {
                         if let Err(error) = process_hid_event(event, &backend, &jiggler).await {
-                            warn!(
-                                "HID delivery failed; discarding backlog and releasing input: {}",
-                                error
-                            );
-                            rx.delivery_failed().await;
+                            if !is_mouse_write_timeout(&error) {
+                                warn!(
+                                    "HID delivery failed; discarding backlog and releasing input: {}",
+                                    error
+                                );
+                                rx.delivery_failed().await;
+                            }
                         }
                     }
                 }
@@ -828,7 +846,9 @@ async fn process_hid_event(
         )),
     };
     if let Err(error) = &result {
-        warn!("HID event processing failed: {}", error);
+        if !is_mouse_write_timeout(error) {
+            warn!("HID event processing failed: {}", error);
+        }
     }
     if let Some(reply) = reply {
         let response = result

@@ -58,14 +58,10 @@ fn write_with_wait<Writer: Write>(
 ) -> std::io::Result<bool> {
     let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
     while !data.is_empty() {
-        // EINTR and partial-write retries share the same budget as EAGAIN.
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
         match writer.write(data) {
             Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
             Ok(written) => data = &data[written..],
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero()
@@ -81,6 +77,11 @@ fn write_with_wait<Writer: Write>(
                 }
             }
             Err(error) => return Err(error),
+        }
+        // A zero budget still allows one nonblocking write. All retries,
+        // including EINTR and partial writes, share the same deadline.
+        if !data.is_empty() && Instant::now() >= deadline {
+            return Ok(false);
         }
     }
     Ok(true)
@@ -161,6 +162,17 @@ mod tests {
             ErrorKind::BrokenPipe
         );
     }
+    #[test]
+    fn zero_budget_attempts_one_write_without_polling() {
+        let mut writer = ScriptedWriter {
+            steps: [Err(ErrorKind::WouldBlock.into()), Ok(1)].into(),
+            data: Vec::new(),
+        };
+        assert!(!write_with_wait(&mut writer, &[1], 0, |_, _| panic!("no poll")).unwrap());
+        assert!(write_with_wait(&mut writer, &[2], 0, |_, _| panic!("no poll")).unwrap());
+        assert_eq!(writer.data, [2]);
+    }
+
     #[test]
     fn interrupted_writer_cannot_escape_timeout_budget() {
         struct Interrupted;

@@ -14,14 +14,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tracing::{debug, info, trace, warn};
 
 use super::backend::{HidBackend, HidBackendRuntimeSnapshot};
 use super::mouse_state::{IntentKind, MouseState};
 use super::otg_device::OtgDeviceIo;
-use super::types::{ConsumerEvent, KeyEventType, KeyboardEvent, KeyboardReport, MouseEvent};
+use super::types::{
+    ConsumerEvent, KeyEventType, KeyboardEvent, KeyboardReport, MouseEvent, MouseEventType,
+};
+use super::{is_mouse_write_timeout, OTG_MOUSE_WRITE_TIMEOUT};
 use crate::error::{AppError, Result};
 use crate::events::LedState;
 use crate::otg::{wait_for_hid_devices, HidDevicePaths};
@@ -79,7 +82,9 @@ pub struct OtgBackend {
     keyboard_leds_enabled: bool,
     keyboard_state: Mutex<KeyboardReport>,
     mouse_state: Mutex<MouseState>,
-    mouse_recovery_needed: AtomicBool,
+    reset_incomplete: AtomicBool,
+    mouse_relative_write: Mutex<MouseWriteState>,
+    mouse_absolute_write: Mutex<MouseWriteState>,
     #[cfg(test)]
     mouse_write_faults: Mutex<std::collections::VecDeque<std::io::ErrorKind>>,
     macos_drag: bool,
@@ -98,9 +103,15 @@ pub struct OtgBackend {
 }
 
 const HID_WRITE_TIMEOUT_MS: i32 = 20;
-// Backpressure the sequential controller instead of dropping button edges.
-const MOUSE_WRITE_TIMEOUT_MS: i32 = 100;
+const MOUSE_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 const OTG_RUNTIME_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+#[derive(Default)]
+struct MouseWriteState {
+    retry_after: Option<Instant>,
+    buttons: u8,
+    pending_releases: u8,
+}
 
 impl OtgBackend {
     /// Gadget must already exist; paths come from `OtgService`.
@@ -127,7 +138,9 @@ impl OtgBackend {
             keyboard_leds_enabled: paths.keyboard_leds_enabled,
             keyboard_state: Mutex::new(KeyboardReport::default()),
             mouse_state: Mutex::new(MouseState::default()),
-            mouse_recovery_needed: AtomicBool::new(false),
+            reset_incomplete: AtomicBool::new(false),
+            mouse_relative_write: Mutex::default(),
+            mouse_absolute_write: Mutex::default(),
             #[cfg(test)]
             mouse_write_faults: Mutex::new(std::collections::VecDeque::new()),
             macos_drag,
@@ -172,8 +185,8 @@ impl OtgBackend {
     }
 
     fn mark_online(&self) {
-        // Opening a node or writing a peer endpoint is not recovery proof.
-        if self.mouse_recovery_needed.load(Ordering::Acquire) {
+        // Keep a failed reset visible until the next reset succeeds.
+        if self.reset_incomplete.load(Ordering::Acquire) {
             return;
         }
         let was_online = self.online.swap(true, Ordering::Relaxed);
@@ -418,7 +431,7 @@ impl OtgBackend {
         if let Some(ref mut file) = *dev {
             let data = report.to_bytes();
             match if reliable {
-                match OtgDeviceIo::write_with_timeout(file, &data, MOUSE_WRITE_TIMEOUT_MS) {
+                match self.write_with_timeout(file, &data) {
                     Ok(false) => Err(std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
                         "Keyboard release timed out",
@@ -454,29 +467,86 @@ impl OtgBackend {
         }
     }
 
-    // Success means kernel acceptance, not a guest delivery acknowledgement.
-    fn write_mouse_with_timeout(&self, file: &mut File, data: &[u8]) -> std::io::Result<bool> {
+    fn try_mouse_write(
+        &self,
+        file: &mut File,
+        data: &[u8],
+        state: &mut MouseWriteState,
+    ) -> std::io::Result<bool> {
         #[cfg(test)]
         if let Some(kind) = self.mouse_write_faults.lock().pop_front() {
-            self.record_error("Mouse report delivery failed", "mouse_write_failed");
-            return Err(kind.into());
+            return if kind == std::io::ErrorKind::TimedOut {
+                Ok(false)
+            } else {
+                Err(kind.into())
+            };
         }
-        let result = OtgDeviceIo::write_with_timeout(file, data, MOUSE_WRITE_TIMEOUT_MS);
+        let now = Instant::now();
+        let wait = state.retry_after.is_none_or(|deadline| now >= deadline);
+        let result = OtgDeviceIo::write_with_timeout(
+            file,
+            data,
+            if wait { HID_WRITE_TIMEOUT_MS } else { 0 },
+        );
         match result {
-            Ok(true) => Ok(true),
-            Ok(false) => {
-                self.record_error(
-                    "Mouse report timed out; delivery not confirmed",
-                    "mouse_write_timeout",
-                );
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "Mouse HID report timed out",
-                ))
+            Ok(true) => state.retry_after = None,
+            Ok(false) if wait => state.retry_after = Some(Instant::now() + MOUSE_RETRY_INTERVAL),
+            _ => {}
+        }
+        result
+    }
+
+    // A write acknowledges kernel acceptance. Keep a pending button release on
+    // this endpoint when its queue is busy, and send it before new input there.
+    fn write_mouse_report<const N: usize>(
+        &self,
+        dev: &mut Option<File>,
+        state: &mut MouseWriteState,
+        data: [u8; N],
+        mut neutral: [u8; N],
+        label: &str,
+    ) -> Result<()> {
+        let Some(file) = dev else {
+            return Err(AppError::HidError {
+                backend: "otg".into(),
+                reason: format!("{label} device not opened"),
+                error_code: "not_opened".into(),
+            });
+        };
+        let result = (|| {
+            if state.pending_releases != 0 && data != neutral {
+                // Preserve buttons that are still held and clear the missed ups.
+                neutral[0] = state.buttons & !state.pending_releases & data[0];
+                if !self.try_mouse_write(file, &neutral, state)? {
+                    return Ok(false);
+                }
+                state.buttons = neutral[0];
+                state.pending_releases = 0;
+                if neutral == data {
+                    return Ok(true);
+                }
             }
-            Err(e) => {
-                self.record_error(format!("Mouse report failed: {e}"), "mouse_write_failed");
-                Err(e)
+            self.try_mouse_write(file, &data, state)
+        })();
+        match result {
+            Ok(true) => {
+                state.buttons = data[0];
+                state.pending_releases = 0;
+                self.mark_online();
+                self.reset_error_count();
+                Ok(())
+            }
+            Ok(false) => {
+                state.pending_releases |= state.buttons & !data[0];
+                self.log_throttled_error(&format!("{label} HID write timeout, dropped"));
+                Err(AppError::HidError {
+                    backend: "otg".into(),
+                    reason: format!("{label} HID report timed out"),
+                    error_code: OTG_MOUSE_WRITE_TIMEOUT.into(),
+                })
+            }
+            Err(error) => {
+                self.handle_write_error(dev, error, "Failed to write mouse report", label)
             }
         }
     }
@@ -492,22 +562,31 @@ impl OtgBackend {
             use super::macos_drag::MouseReport;
             let mut state = self.macos_drag_state.lock();
             let extent = self.screen_resolution.read().unwrap_or((1920, 1080));
+            let releasing = event.event_type == MouseEventType::Up;
             let (buttons, reports) = state.plan(event, buttons, extent);
             debug_assert_eq!(buttons, mouse.buttons());
+            let mut timeout = None;
             for report in reports.iter().copied() {
-                match report {
+                let result = match report {
                     MouseReport::Absolute { buttons, x, y } => {
-                        self.send_mouse_report_absolute(buttons, x, y, 0)?
+                        self.send_mouse_report_absolute(buttons, x, y, 0)
                     }
                     MouseReport::Relative {
                         buttons,
                         dx,
                         dy,
                         wheel,
-                    } => self.send_mouse_report_relative(buttons, dx, dy, wheel)?,
+                    } => self.send_mouse_report_relative(buttons, dx, dy, wheel),
+                };
+                if let Err(error) = result {
+                    if !is_mouse_write_timeout(&error) || !releasing {
+                        return Err(error);
+                    }
+                    // An up can target both interfaces. Try the other release.
+                    timeout = Some(error);
                 }
             }
-            return Ok(());
+            return timeout.map_or(Ok(()), Err);
         }
 
         // Device availability and dual-interface policy remain OTG-specific.
@@ -543,112 +622,35 @@ impl OtgBackend {
         Ok(())
     }
 
-    fn recover_mouse(&self, mouse: &mut MouseState) -> Result<()> {
-        // Do not replay old movement/wheel/press after uncertainty. Release both
-        // possible endpoints before admitting new input, even after partial dual
-        // interface delivery. Retain the last committed absolute position.
-        self.mouse_recovery_needed.store(true, Ordering::Release);
-        let (x, y) = mouse.absolute();
-        let relative = self.send_mouse_report_relative(0, 0, 0, 0);
-        let absolute = self.send_mouse_report_absolute(0, x, y, 0);
-        if relative.is_err() || absolute.is_err() {
-            self.record_error("Mouse release recovery incomplete", "mouse_recovery_failed");
-            relative?;
-            absolute?;
-        }
-        mouse.release_buttons();
-        self.macos_drag_state.lock().reset();
-        self.mouse_recovery_needed.store(false, Ordering::Release);
-        self.mark_online();
-        Ok(())
-    }
-
     fn send_mouse_report_relative(&self, buttons: u8, dx: i8, dy: i8, wheel: i8) -> Result<()> {
         if self.mouse_rel_path.is_none() {
             return Ok(());
         }
-
         self.ensure_device(DeviceType::MouseRelative)?;
-
-        let mut dev = self.mouse_rel_dev.lock();
-        if let Some(ref mut file) = *dev {
-            let data = [buttons, dx as u8, dy as u8, wheel as u8];
-            match self.write_mouse_with_timeout(file, &data) {
-                Ok(true) => {
-                    self.mark_online();
-                    self.reset_error_count();
-                    trace!("Sent relative mouse report: {:02X?}", data);
-                    Ok(())
-                }
-                Ok(false) => unreachable!("mouse timeout is an error"),
-                Err(e) => self.handle_write_error(
-                    &mut dev,
-                    if e.kind() == std::io::ErrorKind::WouldBlock {
-                        std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            "Mouse HID remained blocked",
-                        )
-                    } else {
-                        e
-                    },
-                    "Failed to write mouse report",
-                    "Relative mouse",
-                ),
-            }
-        } else {
-            Err(AppError::HidError {
-                backend: "otg".to_string(),
-                reason: "Relative mouse device not opened".to_string(),
-                error_code: "not_opened".to_string(),
-            })
-        }
+        let data = [buttons, dx as u8, dy as u8, wheel as u8];
+        self.write_mouse_report(
+            &mut self.mouse_rel_dev.lock(),
+            &mut self.mouse_relative_write.lock(),
+            data,
+            [0; 4],
+            "Relative mouse",
+        )
     }
 
     fn send_mouse_report_absolute(&self, buttons: u8, x: u16, y: u16, wheel: i8) -> Result<()> {
         if self.mouse_abs_path.is_none() {
             return Ok(());
         }
-
         self.ensure_device(DeviceType::MouseAbsolute)?;
-
-        let mut dev = self.mouse_abs_dev.lock();
-        if let Some(ref mut file) = *dev {
-            let data = [
-                buttons,
-                (x & 0xFF) as u8,
-                (x >> 8) as u8,
-                (y & 0xFF) as u8,
-                (y >> 8) as u8,
-                wheel as u8,
-            ];
-            match self.write_mouse_with_timeout(file, &data) {
-                Ok(true) => {
-                    self.mark_online();
-                    self.reset_error_count();
-                    Ok(())
-                }
-                Ok(false) => unreachable!("mouse timeout is an error"),
-                Err(e) => self.handle_write_error(
-                    &mut dev,
-                    if e.kind() == std::io::ErrorKind::WouldBlock {
-                        std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            "Mouse HID remained blocked",
-                        )
-                    } else {
-                        e
-                    },
-                    "Failed to write mouse report",
-                    "Absolute mouse",
-                ),
-            }
-        } else {
-            Err(AppError::HidError {
-                backend: "otg".to_string(),
-                reason: "Absolute mouse device not opened".to_string(),
-                error_code: "not_opened".to_string(),
-            })
-        }
+        let [xl, xh] = x.to_le_bytes();
+        let [yl, yh] = y.to_le_bytes();
+        self.write_mouse_report(
+            &mut self.mouse_abs_dev.lock(),
+            &mut self.mouse_absolute_write.lock(),
+            [buttons, xl, xh, yl, yh, wheel as u8],
+            [0, xl, xh, yl, yh, 0],
+            "Absolute mouse",
+        )
     }
 
     /// Press (`usage`) then release (`0x0000`).
@@ -700,7 +702,7 @@ impl OtgBackend {
         let initialized = self.initialized.load(Ordering::Relaxed);
         let mut online = initialized
             && self.online.load(Ordering::Relaxed)
-            && !self.mouse_recovery_needed.load(Ordering::Acquire);
+            && !self.reset_incomplete.load(Ordering::Acquire);
         let mut error = self.last_error.read().clone();
 
         if initialized && !self.check_devices_exist() {
@@ -1014,17 +1016,20 @@ impl HidBackend for OtgBackend {
 
     async fn send_mouse(&self, event: MouseEvent) -> Result<()> {
         let mut committed = self.mouse_state.lock();
-        if self.mouse_recovery_needed.load(Ordering::Acquire) {
-            self.recover_mouse(&mut committed)?;
-        }
+        let released = event.event_type == MouseEventType::Up;
         let mut next = committed.clone();
         match self.send_mouse_inner(&mut next, event) {
             Ok(()) => {
                 *committed = next;
                 Ok(())
             }
+            Err(error) if is_mouse_write_timeout(&error) => {
+                if released {
+                    *committed = next;
+                }
+                Err(error)
+            }
             Err(error) => {
-                self.mouse_recovery_needed.store(true, Ordering::Release);
                 self.macos_drag_state.lock().reset();
                 Err(error)
             }
@@ -1032,32 +1037,37 @@ impl HidBackend for OtgBackend {
     }
 
     async fn reset(&self) -> Result<()> {
-        self.mouse_recovery_needed.store(true, Ordering::Release);
+        self.reset_incomplete.store(true, Ordering::Release);
         let keyboard_result = {
             let mut state = self.keyboard_state.lock();
             state.clear();
             self.send_keyboard_report_impl(&state, true)
         };
         let mut mouse = self.mouse_state.lock();
-        self.mouse_recovery_needed.store(true, Ordering::Release);
-        let mut next = mouse.clone();
-        let release = next.release_buttons();
+        let (x, y) = mouse.absolute();
+        mouse.release_buttons();
         self.macos_drag_state.lock().reset();
         let relative_result = self.send_mouse_report_relative(0, 0, 0, 0);
         let absolute_result = if self.mouse_rel_path.is_none() && self.mouse_abs_path.is_some() {
-            self.send_mouse_report_absolute(0, release.absolute.0, release.absolute.1, 0)
+            self.send_mouse_report_absolute(0, x, y, 0)
         } else {
-            next = MouseState::default();
+            *mouse = MouseState::default();
             self.send_mouse_report_absolute(0, 0, 0, 0)
         };
-        // Always attempt every release, then report failure. A later endpoint's
-        // successful write must not turn a partially failed reset into online.
-        let errors: Vec<String> = [keyboard_result, relative_result, absolute_result]
+
+        let errors = [keyboard_result, relative_result, absolute_result]
             .into_iter()
-            .filter_map(|result| result.err().map(|e| e.to_string()))
-            .collect();
-        if !errors.is_empty() {
-            let reason = format!("HID reset incomplete: {}", errors.join("; "));
+            .filter_map(Result::err)
+            .collect::<Vec<_>>();
+        if errors.iter().any(|error| !is_mouse_write_timeout(error)) {
+            let reason = format!(
+                "HID reset incomplete: {}",
+                errors
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            );
             self.record_error(reason.clone(), "reset_incomplete");
             return Err(AppError::HidError {
                 backend: "otg".into(),
@@ -1065,9 +1075,11 @@ impl HidBackend for OtgBackend {
                 error_code: "reset_incomplete".into(),
             });
         }
-        *mouse = next;
-        self.mouse_recovery_needed.store(false, Ordering::Release);
+        self.reset_incomplete.store(false, Ordering::Release);
         self.mark_online();
+        if let Some(timeout) = errors.into_iter().next() {
+            return Err(timeout);
+        }
         info!("HID state reset");
         Ok(())
     }
@@ -1088,7 +1100,7 @@ impl HidBackend for OtgBackend {
     async fn shutdown(&self) -> Result<()> {
         self.stop_runtime_worker();
 
-        self.reset().await?;
+        let result = self.reset().await;
 
         *self.keyboard_dev.lock() = None;
         *self.mouse_rel_dev.lock() = None;
@@ -1101,7 +1113,10 @@ impl HidBackend for OtgBackend {
         self.notify_runtime_changed();
 
         info!("OTG backend shutdown");
-        Ok(())
+        match result {
+            Err(error) if !is_mouse_write_timeout(&error) => Err(error),
+            _ => Ok(()),
+        }
     }
 
     fn runtime_snapshot(&self) -> HidBackendRuntimeSnapshot {
@@ -1360,13 +1375,14 @@ mod tests {
                 .mouse_write_faults
                 .lock()
                 .push_back(std::io::ErrorKind::TimedOut);
-            assert!(backend
+            let error = backend
                 .send_mouse(MouseEvent::button_down(MouseButton::Right))
                 .await
-                .is_err());
+                .unwrap_err();
+            assert!(is_mouse_write_timeout(&error));
             assert_eq!(backend.mouse_state.lock().buttons(), 0);
-            assert!(backend.mouse_recovery_needed.load(Ordering::Acquire));
-            assert!(!backend.online.load(Ordering::Relaxed));
+            assert!(!backend.reset_incomplete.load(Ordering::Acquire));
+            assert!(backend.online.load(Ordering::Relaxed));
         }
     }
 
@@ -1387,19 +1403,19 @@ mod tests {
                 .send_mouse(MouseEvent::button_up(MouseButton::Right))
                 .await
                 .is_err());
-            assert_eq!(backend.mouse_state.lock().buttons(), 2);
+            assert_eq!(backend.mouse_state.lock().buttons(), 0);
             backend
-                .send_mouse(MouseEvent::button_down(MouseButton::Left))
+                .send_mouse(MouseEvent::button_down(MouseButton::Right))
                 .await
                 .unwrap();
             let data = std::fs::read(file.path()).unwrap();
             let size = if absolute { 6 } else { 4 };
             assert_eq!(
                 data.chunks_exact(size).map(|r| r[0]).collect::<Vec<_>>(),
-                [2, 0, 1]
+                [2, 0, 2]
             );
-            assert_eq!(backend.mouse_state.lock().buttons(), 1);
-            assert!(!backend.mouse_recovery_needed.load(Ordering::Acquire));
+            assert_eq!(backend.mouse_state.lock().buttons(), 2);
+            assert!(!backend.reset_incomplete.load(Ordering::Acquire));
         }
     }
 
@@ -1425,11 +1441,56 @@ mod tests {
             .is_err());
         assert!(backend.reset().await.is_err());
         assert_eq!(std::fs::read(file.path()).unwrap().len(), 6);
-        assert_eq!(backend.mouse_state.lock().buttons(), 2);
+        assert_eq!(backend.mouse_state.lock().buttons(), 0);
         backend.reset().await.unwrap();
         assert_eq!(std::fs::read(file.path()).unwrap()[6], 0);
         assert_eq!(backend.mouse_state.lock().buttons(), 0);
-        assert!(!backend.mouse_recovery_needed.load(Ordering::Acquire));
+        assert!(!backend.reset_incomplete.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn busy_mouse_endpoints_leave_keyboard_queue_open() {
+        use crate::hid::{CanonicalKey, HidBackendType, HidController, KeyboardModifiers};
+
+        let keyboard = tempfile::NamedTempFile::new().unwrap();
+        let relative = tempfile::NamedTempFile::new().unwrap();
+        let absolute = tempfile::NamedTempFile::new().unwrap();
+        let backend = Arc::new(
+            OtgBackend::from_handles(HidDevicePaths {
+                keyboard: Some(keyboard.path().to_path_buf()),
+                mouse_relative: Some(relative.path().to_path_buf()),
+                mouse_absolute: Some(absolute.path().to_path_buf()),
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        backend
+            .mouse_write_faults
+            .lock()
+            .extend([std::io::ErrorKind::TimedOut; 3]);
+        let controller = HidController::new(HidBackendType::None, None);
+        *controller.backend.write().await = Some(backend.clone());
+        controller.backend_available.store(true, Ordering::Release);
+        controller.start_event_worker().await;
+
+        controller
+            .send_mouse(MouseEvent::move_rel(1, 1))
+            .await
+            .unwrap();
+        controller.reset().await.unwrap();
+        controller
+            .send_keyboard_confirmed(KeyboardEvent::key_down(
+                CanonicalKey::KeyA,
+                KeyboardModifiers::default(),
+            ))
+            .await
+            .unwrap();
+
+        let reports = fs::read(keyboard.path()).unwrap();
+        assert_eq!(&reports[..8], &[0; 8]);
+        assert_eq!(reports[10], 4);
+        assert!(!backend.reset_incomplete.load(Ordering::Acquire));
+        assert!(backend.mouse_write_faults.lock().is_empty());
     }
 
     #[tokio::test]
@@ -1448,7 +1509,7 @@ mod tests {
             .unwrap();
         assert!(backend.reset().await.is_err());
         assert_eq!(std::fs::read(file.path()).unwrap()[6], 0);
-        assert!(backend.mouse_recovery_needed.load(Ordering::Acquire));
+        assert!(backend.reset_incomplete.load(Ordering::Acquire));
         assert!(!backend.online.load(Ordering::Relaxed));
     }
 
@@ -1507,7 +1568,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(backend.mouse_state.lock().buttons(), 1);
-        assert!(!backend.mouse_recovery_needed.load(Ordering::Acquire));
+        assert!(!backend.reset_incomplete.load(Ordering::Acquire));
         assert_eq!(
             std::fs::read(abs.path())
                 .unwrap()
