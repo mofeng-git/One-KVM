@@ -32,7 +32,15 @@ pub(super) fn char_to_key(ch: char) -> Option<(CanonicalKey, KeyboardModifiers)>
             CanonicalKey::Equal
         }
         '.' => CanonicalKey::Period,
+        '>' => {
+            mods.left_shift = true;
+            CanonicalKey::Period
+        }
         ',' => CanonicalKey::Comma,
+        '<' => {
+            mods.left_shift = true;
+            CanonicalKey::Comma
+        }
         '/' => CanonicalKey::Slash,
         '?' => {
             mods.left_shift = true;
@@ -181,5 +189,28 @@ pub(super) fn key_name_to_canonical(name: &str) -> Option<CanonicalKey> {
         "f11" => Some(CanonicalKey::F11),
         "f12" => Some(CanonicalKey::F12),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn char_to_key_covers_printable_ascii() {
+        for ch in ' '..='~' {
+            assert!(char_to_key(ch).is_some(), "missing mapping for {ch:?}");
+        }
+    }
+
+    #[test]
+    fn char_to_key_maps_angle_brackets() {
+        let (key, mods) = char_to_key('<').expect("< is printable ASCII");
+        assert_eq!(key, CanonicalKey::Comma);
+        assert!(mods.left_shift);
+
+        let (key, mods) = char_to_key('>').expect("> is printable ASCII");
+        assert_eq!(key, CanonicalKey::Period);
+        assert!(mods.left_shift);
     }
 }
