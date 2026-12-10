@@ -169,6 +169,14 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/atx/power", post(handlers::atx_power))
         .route("/atx/wol", post(handlers::atx_wol))
         .route("/atx/wol/history", get(handlers::atx_wol_history))
+        .route(
+            "/atx/wol/devices",
+            get(handlers::atx_wol_devices).post(handlers::atx_save_wol_device),
+        )
+        .route(
+            "/atx/wol/devices/{mac_address}",
+            axum::routing::delete(handlers::atx_remove_wol_device),
+        )
         // Device discovery endpoints
         .route("/devices/atx", get(handlers::devices::list_atx_devices))
         // Extension management endpoints
