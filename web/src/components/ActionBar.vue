@@ -122,7 +122,6 @@ const emit = defineEmits<{
   (e: 'powerShort'): void
   (e: 'powerLong'): void
   (e: 'reset'): void
-  (e: 'wol', macAddress: string): void
   (e: 'openTerminal'): void
   (e: 'executeShortcut', shortcut: KeyboardShortcut): void
   (e: 'cancelShortcut'): void
@@ -485,7 +484,7 @@ const hasRightOverflow = computed(() => {
               </Button>
             </PopoverTrigger>
             <PopoverContent
-              class="w-[min(280px,90vw)] p-0"
+              class="max-h-[var(--reka-popover-content-available-height)] w-[min(280px,90vw)] overflow-y-auto p-0"
               align="start"
               :side="isSidebarLayout ? 'right' : 'bottom'"
             >
@@ -495,7 +494,6 @@ const hasRightOverflow = computed(() => {
                 @power-short="emit('powerShort')"
                 @power-long="emit('powerLong')"
                 @reset="emit('reset')"
-                @wol="(mac) => emit('wol', mac)"
               />
             </PopoverContent>
           </Popover>
@@ -723,7 +721,6 @@ const hasRightOverflow = computed(() => {
         @power-short="emit('powerShort')"
         @power-long="emit('powerLong')"
         @reset="emit('reset')"
-        @wol="(mac) => emit('wol', mac)"
       />
     </SheetContent>
   </Sheet>

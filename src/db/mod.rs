@@ -1,6 +1,7 @@
 #[cfg(target_os = "linux")]
 pub mod hid_bonds;
 mod pool;
+mod wol_devices;
 mod wol_history;
 
 use std::path::Path;
@@ -8,6 +9,7 @@ use std::path::Path;
 use crate::error::Result;
 
 pub use pool::DatabasePool;
+pub use wol_devices::WolDeviceStore;
 pub use wol_history::WolHistoryStore;
 
 /// Open the application database stored in `data_dir` and ensure its schema exists.

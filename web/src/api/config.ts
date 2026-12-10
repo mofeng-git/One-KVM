@@ -140,6 +140,17 @@ export interface WolHistoryResponse {
   history: WolHistoryEntry[]
 }
 
+export interface WolDeviceEntry {
+  mac_address: string
+  alias: string
+}
+
+export interface WolDevicesResponse {
+  devices: WolDeviceEntry[]
+}
+
+const wolFeedback = { toastOnError: false }
+
 export const atxConfigApi = {
   get: () => request<AtxConfig>('/config/atx'),
 
@@ -155,10 +166,23 @@ export const atxConfigApi = {
     request<{ success: boolean; message?: string }>('/atx/wol', {
       method: 'POST',
       body: JSON.stringify({ mac_address: macAddress }),
-    }),
+    }, wolFeedback),
 
   getWolHistory: (limit = 5) =>
-    request<WolHistoryResponse>(`/atx/wol/history?limit=${Math.max(1, Math.min(50, limit))}`),
+    request<WolHistoryResponse>(`/atx/wol/history?limit=${Math.max(1, Math.min(50, limit))}`, {}, wolFeedback),
+
+  getWolDevices: () => request<WolDevicesResponse>('/atx/wol/devices', {}, wolFeedback),
+
+  saveWolDevice: (macAddress: string, alias: string) =>
+    request<WolDeviceEntry>('/atx/wol/devices', {
+      method: 'POST',
+      body: JSON.stringify({ mac_address: macAddress, alias }),
+    }, wolFeedback),
+
+  removeWolDevice: (macAddress: string) =>
+    request<{ success: boolean }>(`/atx/wol/devices/${encodeURIComponent(macAddress)}`, {
+      method: 'DELETE',
+    }, wolFeedback),
 }
 
 export const audioConfigApi = {
