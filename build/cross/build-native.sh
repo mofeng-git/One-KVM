@@ -65,10 +65,9 @@ case "$library" in
             "-DCMAKE_CXX_FLAGS=-DHAVE_JPEG -I$prefix/include"
         cd build
         install_make
-        if [[ -n "${OPENWRT_CROSS:-}" ]]; then
-            # The APK uses the static archive installed alongside libyuv.so.
-            rm -f "$prefix"/lib/libyuv.so*
-        fi
+        # Keep only the static archive: the pkg-config crate never links libraries
+        # below /usr statically, so LIBYUV_STATIC=1 would otherwise pick libyuv.so.
+        rm -f "$prefix"/lib/libyuv.so*
         bash "$script_dir/libyuv-pkgconfig.sh" "$prefix" "$prefix/lib" "$prefix/lib/pkgconfig"
         rm -rf "$build_dir/libyuv"
         ;;
