@@ -1048,6 +1048,33 @@ pub fn select_recovery_device(
     devices: &[VideoDeviceInfo],
     hint: &VideoDeviceRecoveryHint,
 ) -> Option<VideoDeviceInfo> {
+    if crate::utils::recovery::strict_device_recovery() {
+        select_exact_recovery_device(devices, hint)
+    } else {
+        select_similar_recovery_device(devices, hint)
+    }
+}
+
+/// Only reattach to the same physical device: the same USB/bus position when the
+/// driver reports one, otherwise the same device node.
+fn select_exact_recovery_device(
+    devices: &[VideoDeviceInfo],
+    hint: &VideoDeviceRecoveryHint,
+) -> Option<VideoDeviceInfo> {
+    if hint.bus_info.trim().is_empty() {
+        devices.iter().find(|device| device.path == hint.path)
+    } else {
+        devices
+            .iter()
+            .find(|device| device.bus_info == hint.bus_info)
+    }
+    .cloned()
+}
+
+fn select_similar_recovery_device(
+    devices: &[VideoDeviceInfo],
+    hint: &VideoDeviceRecoveryHint,
+) -> Option<VideoDeviceInfo> {
     devices
         .iter()
         .find(|device| device.path == hint.path)
@@ -1530,5 +1557,64 @@ mod tests {
         let higher = test_device("/dev/video2", "B", "uvcvideo", "usb-b", "B", true, 20);
         let selected = select_recovery_device(&[higher.clone(), lower], &hint).unwrap();
         assert_eq!(selected.path, higher.path);
+    }
+
+    #[test]
+    fn exact_recovery_never_switches_to_an_identical_device() {
+        let original = test_device(
+            "/dev/video0",
+            "USB Capture",
+            "uvcvideo",
+            "usb-0000:01:00.0-1.2",
+            "USB Capture",
+            true,
+            100,
+        );
+        // Another identical dongle that took over the original node name.
+        let other = test_device(
+            "/dev/video0",
+            "USB Capture",
+            "uvcvideo",
+            "usb-0000:01:00.0-1.3",
+            "USB Capture",
+            true,
+            100,
+        );
+        let hint = VideoDeviceRecoveryHint::from(&original);
+        assert!(select_exact_recovery_device(&[other.clone()], &hint).is_none());
+        assert!(select_similar_recovery_device(&[other], &hint).is_some());
+
+        let renumbered = test_device(
+            "/dev/video4",
+            "USB Capture",
+            "uvcvideo",
+            "usb-0000:01:00.0-1.2",
+            "USB Capture",
+            true,
+            100,
+        );
+        let selected = select_exact_recovery_device(&[renumbered.clone()], &hint).unwrap();
+        assert_eq!(selected.path, renumbered.path);
+    }
+
+    #[test]
+    fn exact_recovery_without_bus_info_requires_same_path() {
+        let hint = VideoDeviceRecoveryHint {
+            path: PathBuf::from("/dev/video1"),
+            name: "CSI".to_string(),
+            driver: "unicam".to_string(),
+            bus_info: String::new(),
+            card: "CSI".to_string(),
+            is_capture_card: true,
+        };
+        let same = test_device("/dev/video1", "CSI", "unicam", "", "CSI", true, 10);
+        let other = test_device("/dev/video2", "CSI", "unicam", "", "CSI", true, 10);
+        assert!(select_exact_recovery_device(&[other.clone()], &hint).is_none());
+        assert_eq!(
+            select_exact_recovery_device(&[other, same.clone()], &hint)
+                .unwrap()
+                .path,
+            same.path
+        );
     }
 }

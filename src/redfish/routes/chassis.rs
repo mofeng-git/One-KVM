@@ -57,7 +57,10 @@ async fn chassis_detail(
         status: Status::enabled_ok(),
         power: odata_ref(&format!("/redfish/v1/Chassis/{}/Power", chassis_id)),
         links: ChassisLinks {
-            computer_systems: vec![odata_ref(&format!("/redfish/v1/Systems/{}", RESOURCE_ID))],
+            computer_systems: super::systems::system_ids(&state.config.get())
+                .iter()
+                .map(|id| odata_ref(&format!("/redfish/v1/Systems/{}", id)))
+                .collect(),
             managed_by: vec![odata_ref(&format!("/redfish/v1/Managers/{}", RESOURCE_ID))],
         },
     })

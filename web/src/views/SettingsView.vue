@@ -8,6 +8,10 @@ import UpdateSettingsCard from '@/components/UpdateSettingsCard.vue'
 import AccountSettings from '@/components/AccountSettings.vue'
 import WatchdogControl from '@/components/WatchdogControl.vue'
 import UsbDevicesCard from '@/components/UsbDevicesCard.vue'
+import TargetSettings from '@/components/TargetSettings.vue'
+import AtxBindingsForm from '@/components/AtxBindingsForm.vue'
+import TargetComputerSettings from '@/components/TargetComputerSettings.vue'
+import TargetModeControl from '@/components/TargetModeControl.vue'
 import DeviceDiagnosticsSettings from '@/components/DeviceDiagnosticsSettings.vue'
 import VideoSettings from '@/components/VideoSettings.vue'
 import SystemDeviceControls from '@/components/SystemDeviceControls.vue'
@@ -21,6 +25,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useSystemStore } from '@/stores/system'
 import { useConfigStore } from '@/stores/config'
+import { useTargetsStore } from '@/stores/targets'
 import {
   configApi,
   otgNetworkApi,
@@ -129,6 +134,8 @@ import {
   PanelTop,
   PanelLeft,
   GalleryHorizontalEnd,
+  MonitorSmartphone,
+  Layers,
 } from 'lucide-vue-next'
 
 const { t, te, locale } = useI18n()
@@ -136,6 +143,7 @@ const route = useRoute()
 const router = useRouter()
 const systemStore = useSystemStore()
 const configStore = useConfigStore()
+const targetsStore = useTargetsStore()
 const featureVisibility = useFeatureVisibility()
 const { theme, setTheme } = useTheme()
 const { consoleLayout, setConsoleLayout } = useConsoleLayout()
@@ -162,6 +170,8 @@ const SETTINGS_SECTION_IDS = [
   'network',
   'video',
   'hid',
+  'mode',
+  'targets',
   'atx',
   'environment',
   'other',
@@ -172,7 +182,10 @@ const SETTINGS_SECTION_IDS = [
   'plugin-management',
   'about',
 ] as const
-type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number] | `plugin-menu-${string}`
+type SettingsSectionId =
+  | (typeof SETTINGS_SECTION_IDS)[number]
+  | `plugin-menu-${string}`
+  | `target-${string}`
 const SETTINGS_SECTION_ID_SET = new Set<string>(SETTINGS_SECTION_IDS)
 
 const pluginStore = usePluginPolling()
@@ -214,6 +227,7 @@ const navGroups = computed(() => [
     id: 'system',
     title: t('settings.system'),
     items: [
+      { id: 'mode', label: t('settings.mode'), icon: Layers },
       { id: 'video', label: t('settings.video'), icon: Monitor },
       { id: 'hid', label: t('settings.hid'), icon: Keyboard },
       { id: 'atx', label: t('settings.atx'), icon: Power },
@@ -221,6 +235,20 @@ const navGroups = computed(() => [
       { id: 'other', label: t('settings.other'), icon: Wrench },
     ],
   },
+  ...(targetsStore.enabled ? [{
+    id: 'computers',
+    title: t('settings.targets'),
+    items: [
+      { id: 'targets', label: t('targets.manage'), icon: MonitorSmartphone },
+      ...(targetsStore.enabled
+        ? targetsStore.items.map(item => ({
+          id: `target-${item.target.id}`,
+          label: item.target.name,
+          icon: Monitor,
+        }))
+        : []),
+    ],
+  }] : []),
   {
     id: 'extensions',
     title: t('settings.extensions'),
@@ -277,7 +305,9 @@ function sectionSubtitleKey(id: string): string {
 }
 
 function isSettingsSectionId(value: string): value is SettingsSectionId {
-  return SETTINGS_SECTION_ID_SET.has(value) || /^plugin-menu-[a-z][a-z0-9_-]{0,63}$/.test(value)
+  return SETTINGS_SECTION_ID_SET.has(value)
+    || /^plugin-menu-[a-z][a-z0-9_-]{0,63}$/.test(value)
+    || /^target-[a-z0-9]{1,32}$/.test(value)
 }
 
 function selectSection(id: string) {
@@ -297,6 +327,12 @@ function normalizeSettingsSection(value: unknown): SettingsSectionId | null {
 }
 
 function ensureVisibleSection() {
+  if ((activeSection.value === 'targets' || activeSection.value.startsWith('target-'))
+      && targetsStore.loaded
+      && !navGroups.value.some(group => group.items.some(item => item.id === activeSection.value))) {
+    selectSection('mode')
+    return
+  }
   if (pluginStore.loaded
       && (activeSection.value === 'ext-remote-access' || activeSection.value.startsWith('plugin-menu-'))
       && !pluginSections.value.has(activeSection.value)) {
@@ -322,6 +358,9 @@ async function loadSectionData(section: SettingsSectionId) {
       await Promise.all([loadHidConfig(), loadAtxConfig(), loadAtxDevices()])
       return
     case 'environment':
+      return
+    case 'mode':
+    case 'targets':
       return
     case 'other':
       return
@@ -726,18 +765,6 @@ const ch9329ReservedSerialDevice = computed(() => {
   return config.value.hid_serial_device.trim()
 })
 
-const atxDriverOptions = computed(() => {
-  const options = [
-    { value: 'none' as AtxDriverType, label: t('settings.atxDriverNone') },
-    { value: 'gpio' as AtxDriverType, label: t('settings.atxDriverGpio') },
-    { value: 'usbrelay' as AtxDriverType, label: t('settings.atxDriverUsbRelay') },
-    { value: 'serial' as AtxDriverType, label: t('settings.atxDriverSerial') },
-  ]
-  return isWindows.value
-    ? options.filter((option) => ['none', 'serial'].includes(option.value))
-    : options
-})
-
 const hidSaveScope = ref<'features' | 'identity'>('features')
 async function saveHidSettings(scope: 'features' | 'identity' = 'features') {
   if (loading.value) return
@@ -1137,29 +1164,6 @@ async function saveWolSettings() {
   }
 }
 
-function getAtxDevicesForDriver(driver: string): string[] {
-  if (driver === 'gpio') {
-    return atxDevices.value.gpio_chips
-  } else if (driver === 'serial') {
-    return atxDevices.value.serial_ports
-  } else if (driver === 'usbrelay') {
-    return atxDevices.value.usb_relays
-  }
-  return []
-}
-
-function isAtxSerialDeviceReserved(device: string): boolean {
-  const reserved = ch9329ReservedSerialDevice.value
-  return !!reserved && device === reserved
-}
-
-function formatAtxDeviceLabel(driver: string, device: string): string {
-  if (driver === 'serial' && isAtxSerialDeviceReserved(device)) {
-    return `${device} (CH9329 in use)`
-  }
-  return device
-}
-
 function clearAtxSerialDeviceConflicts() {
   const reserved = ch9329ReservedSerialDevice.value
   if (!reserved) return
@@ -1417,7 +1421,10 @@ onMounted(async () => {
     activeSection.value = initialSection
   }
 
-  await systemStore.fetchSystemInfo()
+  await Promise.all([
+    systemStore.fetchSystemInfo(),
+    targetsStore.load().catch(() => {}),
+  ])
   ensureVisibleSection()
   await loadSectionData(activeSection.value)
 
@@ -1426,6 +1433,7 @@ onMounted(async () => {
 watch(
   () => config.value.hid_backend,
   () => {
+    void targetsStore.load().catch(() => {})
     if (usesCh9329(config.value.hid_backend)) {
       void loadCh9329Descriptor()
     } else {
@@ -1679,8 +1687,12 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <!-- HID Section -->
           <div v-show="activeSection === 'hid'" class="space-y-4">
+            <Alert v-if="targetsStore.enabled">
+              <MonitorSmartphone class="size-4" />
+              <AlertDescription>{{ t('targets.perComputerHid') }}</AlertDescription>
+            </Alert>
             <HidDeviceSettings
-              v-if="activeSection === 'hid'"
+              v-if="activeSection === 'hid' && !targetsStore.enabled"
               :active="activeSection === 'hid'"
               :dirty="hidFeaturesDirty"
               @applied="loadHidConfig"
@@ -2118,6 +2130,25 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <DeviceDiagnosticsSettings :active="activeSection === 'environment'" :hid-backend="config.hid_backend" />
 
+          <div v-show="activeSection === 'mode'" class="space-y-4">
+            <TargetModeControl @enabled="() => selectSection('targets')" />
+          </div>
+
+          <div v-show="activeSection === 'targets'" class="space-y-4">
+            <TargetSettings
+              :active="activeSection === 'targets'"
+              @open="(id: string) => selectSection(`target-${id}`)"
+            />
+          </div>
+
+          <div v-if="activeSection.startsWith('target-')" class="space-y-4">
+            <TargetComputerSettings
+              :key="activeSection"
+              :target-id="activeSection.slice('target-'.length)"
+              :active="true"
+            />
+          </div>
+
           <div v-show="activeSection === 'other'" class="space-y-4">
             <SystemDeviceControls />
             <WatchdogControl :active="activeSection === 'other'" />
@@ -2511,7 +2542,11 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <!-- ATX Section -->
           <div v-show="activeSection === 'atx'" class="space-y-4">
-            <Card>
+            <Alert v-if="targetsStore.enabled">
+              <MonitorSmartphone class="size-4" />
+              <AlertDescription>{{ t('targets.perComputerAtx') }}</AlertDescription>
+            </Alert>
+            <Card v-if="!targetsStore.enabled">
               <CardHeader class="settings-card-heading"
                 ><CardTitle :help="t('settingsUi.featuresHelp')">{{
                   t('settings.atxPowerManagement')
@@ -2543,353 +2578,12 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
                 </div></CardHeader
               >
               <CardContent class="space-y-4">
-                <div class="settings-field-list flex items-center justify-between gap-3">
-                  <div class="settings-field flex min-w-0 flex-1 items-center gap-3">
-                    <Label for="atx-driver" class="shrink-0">{{ t('settings.atxDriver') }}</Label>
-                    <Select v-model="atxConfig.driver">
-                      <SelectTrigger id="atx-driver" class="w-full max-w-xs"
-                        ><SelectValue
-                      /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem
-                          v-for="option in atxDriverOptions"
-                          :key="option.value"
-                          :value="option.value"
-                          >{{ option.label }}</SelectItem
-                        >
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                <div
-                  v-if="['usbrelay', 'serial'].includes(atxConfig.driver)"
-                  class="settings-field-list grid gap-4 sm:grid-cols-2"
-                >
-                  <div
-                    v-if="['usbrelay', 'serial'].includes(atxConfig.driver)"
-                    class="settings-field space-y-2"
-                  >
-                    <Label for="atx-device">{{ t('settings.atxDevice') }}</Label>
-                    <Select
-                      :model-value="atxConfig.device"
-                      @update:model-value="
-                        (value) =>
-                          (atxConfig.device = value === EMPTY_SELECT_VALUE ? '' : String(value))
-                      "
-                    >
-                      <SelectTrigger id="atx-device" class="w-full"
-                        ><SelectValue :placeholder="t('settings.selectDevice')"
-                      /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                          t('settings.selectDevice')
-                        }}</SelectItem>
-                        <SelectItem
-                          v-for="dev in getAtxDevicesForDriver(atxConfig.driver)"
-                          :key="dev"
-                          :value="dev"
-                          :disabled="
-                            atxConfig.driver === 'serial' && isAtxSerialDeviceReserved(dev)
-                          "
-                        >
-                          {{ formatAtxDeviceLabel(atxConfig.driver, dev) }}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div v-if="atxConfig.driver === 'serial'" class="settings-field space-y-2">
-                    <Label for="atx-baudrate">{{ t('settings.baudRate') }}</Label>
-                    <Select
-                      :model-value="atxConfig.baud_rate"
-                      @update:model-value="(value) => (atxConfig.baud_rate = Number(value))"
-                    >
-                      <SelectTrigger id="atx-baudrate" class="w-full"
-                        ><SelectValue
-                      /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem
-                          v-for="baud in [9600, 19200, 38400, 57600, 115200]"
-                          :key="baud"
-                          :value="baud"
-                          >{{ baud }}</SelectItem
-                        >
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                <template v-if="atxConfig.driver === 'gpio'">
-                  <Separator />
-                  <div class="settings-compare-grid">
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxPowerButton') }}</Label>
-                      <div class="settings-field-list grid gap-3 sm:grid-cols-3">
-                        <div class="settings-field space-y-2">
-                          <Label for="power-device">{{ t('settings.atxGpioChip') }}</Label>
-                          <Select
-                            :model-value="atxConfig.power.device"
-                            @update:model-value="
-                              (value) =>
-                                (atxConfig.power.device =
-                                  value === EMPTY_SELECT_VALUE ? '' : String(value))
-                            "
-                          >
-                            <SelectTrigger id="power-device" class="w-full"
-                              ><SelectValue :placeholder="t('settings.atxDriverNone')"
-                            /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                                t('settings.atxDriverNone')
-                              }}</SelectItem>
-                              <SelectItem
-                                v-for="dev in atxDevices.gpio_chips"
-                                :key="dev"
-                                :value="dev"
-                                >{{ dev }}</SelectItem
-                              >
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="power-pin">{{ t('settings.atxPin') }}</Label>
-                          <Input
-                            id="power-pin"
-                            type="number"
-                            v-model.number="atxConfig.power.pin"
-                            min="0"
-                            :disabled="!atxConfig.power.device"
-                          />
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="power-active-level">{{ t('settings.atxActiveLevel') }}</Label>
-                          <Select
-                            v-model="atxConfig.power.active_level"
-                            :disabled="!atxConfig.power.device"
-                          >
-                            <SelectTrigger id="power-active-level" class="w-full"
-                              ><SelectValue
-                            /></SelectTrigger>
-                            <SelectContent
-                              ><SelectItem value="high">{{ t('settings.atxLevelHigh') }}</SelectItem
-                              ><SelectItem value="low">{{
-                                t('settings.atxLevelLow')
-                              }}</SelectItem></SelectContent
-                            >
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxResetButton') }}</Label>
-                      <div class="settings-field-list grid gap-3 sm:grid-cols-3">
-                        <div class="settings-field space-y-2">
-                          <Label for="reset-device">{{ t('settings.atxGpioChip') }}</Label>
-                          <Select
-                            :model-value="atxConfig.reset.device"
-                            @update:model-value="
-                              (value) =>
-                                (atxConfig.reset.device =
-                                  value === EMPTY_SELECT_VALUE ? '' : String(value))
-                            "
-                          >
-                            <SelectTrigger id="reset-device" class="w-full"
-                              ><SelectValue :placeholder="t('settings.atxDriverNone')"
-                            /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                                t('settings.atxDriverNone')
-                              }}</SelectItem>
-                              <SelectItem
-                                v-for="dev in atxDevices.gpio_chips"
-                                :key="dev"
-                                :value="dev"
-                                >{{ dev }}</SelectItem
-                              >
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="reset-pin">{{ t('settings.atxPin') }}</Label>
-                          <Input
-                            id="reset-pin"
-                            type="number"
-                            v-model.number="atxConfig.reset.pin"
-                            min="0"
-                            :disabled="!atxConfig.reset.device"
-                          />
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="reset-active-level">{{ t('settings.atxActiveLevel') }}</Label>
-                          <Select
-                            v-model="atxConfig.reset.active_level"
-                            :disabled="!atxConfig.reset.device"
-                          >
-                            <SelectTrigger id="reset-active-level" class="w-full"
-                              ><SelectValue
-                            /></SelectTrigger>
-                            <SelectContent
-                              ><SelectItem value="high">{{ t('settings.atxLevelHigh') }}</SelectItem
-                              ><SelectItem value="low">{{
-                                t('settings.atxLevelLow')
-                              }}</SelectItem></SelectContent
-                            >
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxLedSensing') }}</Label>
-                      <div class="settings-field-list grid gap-3 sm:grid-cols-3">
-                        <div class="settings-field space-y-2">
-                          <Label for="led-device">{{ t('settings.atxGpioChip') }}</Label>
-                          <Select
-                            :model-value="atxConfig.led.device"
-                            @update:model-value="
-                              (value) =>
-                                (atxConfig.led.device =
-                                  value === EMPTY_SELECT_VALUE ? '' : String(value))
-                            "
-                          >
-                            <SelectTrigger id="led-device" class="w-full"
-                              ><SelectValue :placeholder="t('settings.atxDriverNone')"
-                            /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                                t('settings.atxDriverNone')
-                              }}</SelectItem>
-                              <SelectItem
-                                v-for="dev in atxDevices.gpio_chips"
-                                :key="dev"
-                                :value="dev"
-                                >{{ dev }}</SelectItem
-                              >
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="led-pin">{{ t('settings.atxPin') }}</Label>
-                          <Input
-                            id="led-pin"
-                            type="number"
-                            v-model.number="atxConfig.led.pin"
-                            min="0"
-                            :disabled="!atxConfig.led.device"
-                          />
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="led-active-level">{{ t('settings.atxActiveLevel') }}</Label>
-                          <Select
-                            v-model="atxConfig.led.active_level"
-                            :disabled="!atxConfig.led.device"
-                          >
-                            <SelectTrigger id="led-active-level" class="w-full"
-                              ><SelectValue
-                            /></SelectTrigger>
-                            <SelectContent
-                              ><SelectItem value="high">{{ t('settings.atxLevelHigh') }}</SelectItem
-                              ><SelectItem value="low">{{
-                                t('settings.atxLevelLow')
-                              }}</SelectItem></SelectContent
-                            >
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxHddSensing') }}</Label>
-                      <div class="settings-field-list grid gap-3 sm:grid-cols-3">
-                        <div class="settings-field space-y-2">
-                          <Label for="hdd-device">{{ t('settings.atxGpioChip') }}</Label>
-                          <Select
-                            :model-value="atxConfig.hdd.device"
-                            @update:model-value="
-                              (value) =>
-                                (atxConfig.hdd.device =
-                                  value === EMPTY_SELECT_VALUE ? '' : String(value))
-                            "
-                          >
-                            <SelectTrigger id="hdd-device" class="w-full"
-                              ><SelectValue :placeholder="t('settings.atxDriverNone')"
-                            /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                                t('settings.atxDriverNone')
-                              }}</SelectItem>
-                              <SelectItem
-                                v-for="dev in atxDevices.gpio_chips"
-                                :key="dev"
-                                :value="dev"
-                                >{{ dev }}</SelectItem
-                              >
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="hdd-pin">{{ t('settings.atxPin') }}</Label>
-                          <Input
-                            id="hdd-pin"
-                            type="number"
-                            v-model.number="atxConfig.hdd.pin"
-                            min="0"
-                            :disabled="!atxConfig.hdd.device"
-                          />
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="hdd-active-level">{{ t('settings.atxActiveLevel') }}</Label>
-                          <Select
-                            v-model="atxConfig.hdd.active_level"
-                            :disabled="!atxConfig.hdd.device"
-                          >
-                            <SelectTrigger id="hdd-active-level" class="w-full"
-                              ><SelectValue
-                            /></SelectTrigger>
-                            <SelectContent
-                              ><SelectItem value="high">{{ t('settings.atxLevelHigh') }}</SelectItem
-                              ><SelectItem value="low">{{
-                                t('settings.atxLevelLow')
-                              }}</SelectItem></SelectContent
-                            >
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </template>
-
-                <template v-else-if="['usbrelay', 'serial'].includes(atxConfig.driver)">
-                  <Separator />
-                  <div class="settings-compare-grid">
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxPowerButton') }}</Label>
-                      <div class="settings-field space-y-2">
-                        <Label for="power-channel">{{ t('settings.atxChannel') }}</Label>
-                        <Input
-                          id="power-channel"
-                          type="number"
-                          v-model.number="atxConfig.power.pin"
-                          min="1"
-                        />
-                      </div>
-                    </div>
-
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxResetButton') }}</Label>
-                      <div class="settings-field space-y-2">
-                        <Label for="reset-channel">{{ t('settings.atxChannel') }}</Label>
-                        <Input
-                          id="reset-channel"
-                          type="number"
-                          v-model.number="atxConfig.reset.pin"
-                          min="1"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </template>
+                <AtxBindingsForm
+                  v-model="atxConfig"
+                  :devices="atxDevices"
+                  :reserved-serial="ch9329ReservedSerialDevice"
+                  :windows="isWindows"
+                />
               </CardContent>
             </Card>
 

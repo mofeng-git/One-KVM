@@ -39,6 +39,7 @@ pub async fn update_atx_config(
     let new_atx_config = state.config.get().atx.clone();
 
     apply_atx_config(&state, &new_atx_config).await?;
+    crate::targets::sync_active_target(&state.config).await;
 
     Ok(Json(new_atx_config))
 }

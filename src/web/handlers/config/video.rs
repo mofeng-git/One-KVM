@@ -29,7 +29,7 @@ pub async fn update_video_config(
             .and_then(|devices| {
                 devices
                     .into_iter()
-                    .find(|device| device.path.to_string_lossy() == path)
+                    .find(|device| crate::video::device::same_device_path(&device.path, &path))
             })
             .is_some_and(|device| {
                 device.control_mode == crate::video::device::VideoControlMode::SourceFollowing
@@ -52,6 +52,7 @@ pub async fn update_video_config(
     let new_video_config = state.config.get().video.clone();
 
     apply_video_config(&state, &new_video_config).await?;
+    crate::targets::sync_active_target(&state.config).await;
 
     Ok(Json(new_video_config))
 }

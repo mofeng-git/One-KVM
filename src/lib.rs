@@ -26,6 +26,7 @@ pub mod runtime;
 pub mod state;
 pub mod stream;
 pub mod stream_encoder;
+pub mod targets;
 pub mod update;
 pub mod utils;
 pub mod video;

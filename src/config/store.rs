@@ -171,6 +171,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn targets_survive_restart() {
+        let dir = tempdir().unwrap();
+        let db = DatabasePool::new(&dir.path().join("targets.db"))
+            .await
+            .unwrap();
+        db.init_schema().await.unwrap();
+        let store = ConfigStore::new(db.clone_pool());
+        store.load().await.unwrap();
+        assert!(store.get().targets.is_none());
+
+        store
+            .update(|config| {
+                config.targets = Some(crate::config::TargetsConfig {
+                    items: vec![crate::config::TargetConfig {
+                        id: "nuc1".to_string(),
+                        name: "NUC 1".to_string(),
+                        ..Default::default()
+                    }],
+                    active_id: None,
+                });
+            })
+            .await
+            .unwrap();
+
+        let reloaded = ConfigStore::new(db.clone_pool());
+        reloaded.load().await.unwrap();
+        let targets = reloaded.get().targets.clone().unwrap();
+        assert_eq!(targets.items[0].name, "NUC 1");
+        assert_eq!(targets.active_id.as_deref(), Some("nuc1"));
+    }
+
+    #[tokio::test]
     async fn test_config_store() {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("test.db");
