@@ -17,7 +17,7 @@ import { useTheme } from '@/composables/useTheme'
 import { useConsoleLayout } from '@/composables/useConsoleLayout'
 import { getUnifiedAudio } from '@/composables/useUnifiedAudio'
 import { getMicrophone } from '@/composables/useMicrophone'
-import { streamApi, hidApi, atxApi, atxConfigApi, uacApi } from '@/api'
+import { streamApi, hidApi, atxApi, uacApi } from '@/api'
 import { CanonicalKey, HidBackend } from '@/types/generated'
 import type { HidKeyboardEvent, HidMouseEvent } from '@/types/hid'
 import { keyboardEventToCanonicalKey, updateModifierMaskForKey } from '@/lib/keyboardMappings'
@@ -2085,14 +2085,6 @@ async function handleReset() {
   }
 }
 
-async function handleWol(mac: string) {
-  try {
-    await atxConfigApi.sendWol(mac)
-  } catch (e) {
-    toast.error(t('atx.wolFailed'))
-  }
-}
-
 async function transmitKeyboardEvent(type: 'down' | 'up', key: CanonicalKey, modifier?: number) {
   if (useWebRtcHid.value) {
     const event: HidKeyboardEvent = {
@@ -3384,7 +3376,6 @@ onUnmounted(() => {
         @power-short="handlePowerShort"
         @power-long="handlePowerLong"
         @reset="handleReset"
-        @wol="handleWol"
         @open-terminal="openTerminal"
 
       />

@@ -1,14 +1,25 @@
+<script lang="ts">
+import { ref } from 'vue'
+
+// A popover can unmount while its request is still in flight.
+const wolSending = ref(false)
+const wolMutationPending = ref(false)
+const historyRevision = ref(0)
+</script>
+
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { computed, watch, nextTick, useId, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Power, RotateCcw, CircleDot, Wifi, Send, HardDrive } from 'lucide-vue-next'
+import { Power, RotateCcw, CircleDot, Wifi, Send, HardDrive, Pencil, Plus } from 'lucide-vue-next'
 import { atxApi } from '@/api'
-import { atxConfigApi } from '@/api/config'
+import { atxConfigApi, type WolDeviceEntry, type WolHistoryEntry } from '@/api/config'
+import { ApiError } from '@/api/request'
+import { toast } from 'vue-sonner'
 
 type AtxAction = 'short' | 'long' | 'reset'
 
@@ -24,7 +35,6 @@ const emit = defineEmits<{
   (e: 'powerShort'): void
   (e: 'powerLong'): void
   (e: 'reset'): void
-  (e: 'wol', macAddress: string): void
 }>()
 
 const props = withDefaults(defineProps<{
@@ -46,9 +56,23 @@ let powerStateTimer: number | null = null
 let actionTimer: number | null = null
 
 const wolMacAddress = ref('')
-const wolHistory = ref<string[]>([])
-const wolSending = ref(false)
+const wolHistory = ref<WolHistoryEntry[]>([])
+const wolDevices = ref<WolDeviceEntry[]>([])
 const wolLoadingHistory = ref(false)
+const wolLoadingDevices = ref(false)
+const wolHistoryError = ref(false)
+const wolDevicesError = ref<'unsupported' | 'failed' | null>(null)
+const editor = ref<{ mac: string; exists: boolean } | null>(null)
+const aliasDraft = ref('')
+const aliasError = ref('')
+const confirmRemoval = ref(false)
+const macId = useId()
+const aliasId = useId()
+const editorForm = ref<HTMLFormElement | null>(null)
+let editorTrigger: HTMLElement | null = null
+let historyRequest = 0
+let devicesRequest = 0
+let disposed = false
 const activeAction = ref<AtxAction | null>(null)
 
 const actionBusy = computed(() => activeAction.value !== null)
@@ -119,48 +143,155 @@ function handleAction(action: AtxAction) {
   }, Math.max(actionDurations[action], minActionFeedbackMs))
 }
 
-const isValidMac = computed(() => {
-  const mac = wolMacAddress.value.trim()
-  const macRegex = /^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$|^([0-9A-Fa-f]{12})$/
-  return macRegex.test(mac)
-})
-
-function sendWol() {
-  if (!isValidMac.value) return
-  wolSending.value = true
-
-  let mac = wolMacAddress.value.trim().toUpperCase()
-  if (mac.length === 12) {
-    mac = mac.match(/.{2}/g)!.join(':')
-  } else {
-    mac = mac.replace(/-/g, ':')
+function normalizeMac(input: string) {
+  const mac = input.trim()
+  if (/^(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(mac)) {
+    return mac.toUpperCase().replace(/-/g, ':')
   }
-
-  emit('wol', mac)
-
-  wolHistory.value = [mac, ...wolHistory.value.filter(item => item !== mac)].slice(0, 5)
-  setTimeout(() => {
-    loadWolHistory().catch(() => {})
-  }, 1200)
-
-  setTimeout(() => {
-    wolSending.value = false
-  }, 1000)
+  if (/^[0-9a-f]{12}$/i.test(mac)) {
+    return mac.toUpperCase().match(/.{2}/g)?.join(':') ?? null
+  }
+  return null
 }
 
-function selectFromHistory(mac: string) {
-  wolMacAddress.value = mac
+const normalizedMac = computed(() => normalizeMac(wolMacAddress.value))
+const savedMacs = computed(() => new Map(wolDevices.value.map(device => [device.mac_address, device])))
+const selectedDevice = computed(() => savedMacs.value.get(normalizedMac.value ?? ''))
+const recentDevices = computed(() => wolHistory.value.filter(row => !savedMacs.value.has(row.mac_address)).slice(0, 5))
+const canEditDevices = computed(() => wolDevicesError.value !== 'unsupported' && !wolMutationPending.value)
+
+async function sendWol(event: KeyboardEvent | MouseEvent) {
+  if (event instanceof KeyboardEvent) {
+    if (event.repeat || event.isComposing) return
+    event.preventDefault()
+  }
+  const mac = normalizedMac.value
+  if (!mac || wolSending.value) return
+
+  wolSending.value = true
+  try {
+    await atxConfigApi.sendWol(mac)
+    toast.success(t('atx.wolSent'))
+    historyRevision.value++
+  } catch {
+    toast.error(t('atx.wolFailed'))
+  } finally {
+    wolSending.value = false
+  }
 }
 
 async function loadWolHistory() {
+  const request = ++historyRequest
   wolLoadingHistory.value = true
+  wolHistoryError.value = false
   try {
-    const response = await atxConfigApi.getWolHistory(5)
-    wolHistory.value = response.history.map(item => item.mac_address)
+    const response = await atxConfigApi.getWolHistory(50)
+    if (request === historyRequest) wolHistory.value = response.history
   } catch {
-    wolHistory.value = []
+    if (request === historyRequest) wolHistoryError.value = true
   } finally {
-    wolLoadingHistory.value = false
+    if (request === historyRequest) wolLoadingHistory.value = false
+  }
+}
+
+async function loadWolDevices() {
+  if (wolMutationPending.value) return
+  const request = ++devicesRequest
+  wolLoadingDevices.value = true
+  wolDevicesError.value = null
+  try {
+    const response = await atxConfigApi.getWolDevices()
+    if (request === devicesRequest) wolDevices.value = response.devices
+  } catch (error) {
+    if (request === devicesRequest) {
+      wolDevicesError.value = error instanceof ApiError && error.status === 404 ? 'unsupported' : 'failed'
+    }
+  } finally {
+    if (request === devicesRequest) wolLoadingDevices.value = false
+  }
+}
+
+async function editAlias(mac: string, event: MouseEvent) {
+  if (!canEditDevices.value) return
+  const device = savedMacs.value.get(mac)
+  editor.value = { mac, exists: !!device }
+  editorTrigger = event.currentTarget as HTMLElement
+  aliasDraft.value = device?.alias ?? ''
+  aliasError.value = ''
+  confirmRemoval.value = false
+  await nextTick()
+  editorForm.value?.querySelector('input')?.focus()
+}
+
+async function closeEditor() {
+  const trigger = editorTrigger
+  editor.value = null
+  editorTrigger = null
+  confirmRemoval.value = false
+  await nextTick()
+  if (trigger?.isConnected && !trigger.matches(':disabled')) trigger.focus()
+  else document.getElementById(macId)?.focus()
+}
+
+function cancelEditor() {
+  if (!wolMutationPending.value) void closeEditor()
+}
+
+function handleWolEscape(event: KeyboardEvent) {
+  if (!editor.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  cancelEditor()
+}
+
+async function askToRemoveAlias() {
+  confirmRemoval.value = true
+  aliasError.value = ''
+  await nextTick()
+  editorForm.value?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus()
+}
+
+async function changeAlias(remove: boolean) {
+  const target = editor.value
+  if (!target || wolMutationPending.value) return
+  const alias = aliasDraft.value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
+  if (!remove && (!alias || Array.from(alias).length > 64 || /\p{Cc}/u.test(aliasDraft.value))) {
+    aliasError.value = 'atx.aliasInvalid'
+    return
+  }
+
+  wolMutationPending.value = true
+  aliasError.value = ''
+  // A read started before this write must never replace the result.
+  devicesRequest++
+  wolLoadingDevices.value = false
+  try {
+    if (remove) {
+      await atxConfigApi.removeWolDevice(target.mac)
+      if (disposed) return
+      wolDevices.value = wolDevices.value.filter(device => device.mac_address !== target.mac)
+    } else {
+      const device = await atxConfigApi.saveWolDevice(target.mac, alias)
+      if (disposed) return
+      const index = wolDevices.value.findIndex(row => row.mac_address === target.mac)
+      if (index === -1) wolDevices.value.push(device)
+      else wolDevices.value[index] = device
+    }
+    toast.success(t(remove ? 'atx.aliasRemoved' : 'atx.aliasSaved'))
+    void closeEditor()
+  } catch (error) {
+    if (!disposed) {
+      if (error instanceof ApiError && error.status === 404 && !remove) {
+        wolDevicesError.value = 'unsupported'
+        aliasError.value = 'atx.devicesUnsupported'
+      } else if (error instanceof ApiError && error.status === 409 && !remove) {
+        aliasError.value = 'atx.devicesFull'
+      } else {
+        aliasError.value = remove ? 'atx.aliasRemoveFailed' : 'atx.aliasSaveFailed'
+      }
+    }
+  } finally {
+    wolMutationPending.value = false
   }
 }
 
@@ -183,6 +314,9 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
+  historyRequest++
+  devicesRequest++
   if (powerStateTimer !== null) {
     window.clearInterval(powerStateTimer)
     powerStateTimer = null
@@ -197,11 +331,20 @@ watch(
   () => activeTab.value,
   (tab) => {
     if (tab === 'wol') {
-      loadWolHistory().catch(() => {})
+      void loadWolHistory()
+      void loadWolDevices()
     }
   },
   { immediate: true },
 )
+
+watch(historyRevision, () => {
+  if (activeTab.value === 'wol') void loadWolHistory()
+})
+
+watch(wolMutationPending, (pending) => {
+  if (!pending && activeTab.value === 'wol') void loadWolDevices()
+})
 
 watch(showAtxControls, (enabled) => {
   // A disabled ATX controller must never leave the hidden ATX tab selected.
@@ -225,7 +368,7 @@ watch(showAtxControls, (enabled) => {
           :class="tabTriggerClass"
         >
           <Wifi class="size-3 mr-1" />
-          WOL
+          {{ t('atx.wol') }}
         </TabsTrigger>
       </TabsList>
 
@@ -298,51 +441,169 @@ watch(showAtxControls, (enabled) => {
       </TabsContent>
 
       <!-- WOL Tab -->
-      <TabsContent value="wol" class="mt-2.5 space-y-2.5">
+      <TabsContent value="wol" class="mt-2.5 space-y-2.5" @keydown.esc="handleWolEscape">
         <div class="space-y-2">
-          <Label for="mac-address" class="text-xs">{{ t('atx.macAddress') }}</Label>
+          <Label :for="macId" class="text-xs">{{ t('atx.macAddress') }}</Label>
           <div class="flex gap-2">
             <Input
-              id="mac-address"
+              :id="macId"
               v-model="wolMacAddress"
               placeholder="AA:BB:CC:DD:EE:FF"
-              class="h-8 text-xs font-mono"
-              @keyup.enter="sendWol"
+              class="h-8 min-w-0 text-xs font-mono"
+              @keydown.enter="sendWol"
             />
             <Button
               size="sm"
               class="h-8 px-3"
-              :disabled="!isValidMac || wolSending"
+              :aria-label="t(wolSending ? 'atx.sendingWol' : 'atx.sendWol')"
+              :title="t('atx.sendWol')"
+              :aria-busy="wolSending"
+              :disabled="!normalizedMac || wolSending"
               @click="sendWol"
             >
               <Send class="size-3.5" />
             </Button>
           </div>
-          <p v-if="wolMacAddress && !isValidMac" class="text-xs text-destructive">
+          <p v-if="wolMacAddress && !normalizedMac" class="text-xs text-destructive">
             {{ t('atx.invalidMac') }}
           </p>
+          <p v-if="selectedDevice" class="truncate text-xs text-muted-foreground" :title="selectedDevice.alias">
+            {{ selectedDevice.alias }}
+          </p>
+          <Button
+            v-if="wolDevicesError !== 'unsupported'"
+            variant="outline"
+            size="sm"
+            class="h-8 text-xs"
+            :disabled="!normalizedMac || !canEditDevices"
+            @click="normalizedMac && editAlias(normalizedMac, $event)"
+          >
+            <Pencil v-if="selectedDevice" class="size-3.5" />
+            <Plus v-else class="size-3.5" />
+            {{ t(selectedDevice ? 'atx.editAlias' : 'atx.saveDevice') }}
+          </Button>
         </div>
 
-        <p v-if="wolLoadingHistory" class="text-xs text-muted-foreground">
-          {{ t('common.loading') }}
-        </p>
-
-        <!-- History -->
-        <div v-if="wolHistory.length > 0" class="space-y-2">
-          <Separator />
-          <Label class="text-xs text-muted-foreground">{{ t('atx.recentMac') }}</Label>
-          <div class="space-y-1">
-            <Button
-              v-for="mac in wolHistory"
-              :key="mac"
-              variant="ghost"
-              size="sm"
-              class="w-full justify-start font-mono text-xs"
-              @click="selectFromHistory(mac)"
-            >
-              {{ mac }}
+        <form
+          v-if="editor"
+          ref="editorForm"
+          class="space-y-2 rounded-md border p-2"
+          :aria-busy="wolMutationPending"
+          @submit.prevent="changeAlias(confirmRemoval)"
+        >
+          <p class="font-mono text-xs">{{ editor.mac }}</p>
+          <template v-if="confirmRemoval">
+            <p class="text-xs">{{ t('atx.removeAliasConfirm') }}</p>
+          </template>
+          <template v-else>
+            <Label :for="aliasId" class="text-xs">{{ t('atx.deviceAlias') }}</Label>
+            <Input
+              :id="aliasId"
+              v-model="aliasDraft"
+              class="h-8 text-xs"
+              :disabled="wolMutationPending"
+              :aria-invalid="aliasError === 'atx.aliasInvalid'"
+              :aria-describedby="aliasError ? `${aliasId}-error` : undefined"
+              @input="aliasError = ''"
+            />
+          </template>
+          <p v-if="aliasError" :id="`${aliasId}-error`" role="alert" class="text-xs text-destructive">
+            {{ t(aliasError) }}
+          </p>
+          <div class="flex flex-wrap gap-1">
+            <Button type="submit" size="sm" class="h-8 text-xs" :variant="confirmRemoval ? 'destructive' : 'default'" :disabled="wolMutationPending">
+              {{ t(wolMutationPending ? 'common.loading' : confirmRemoval ? 'atx.removeAlias' : 'common.save') }}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" class="h-8 text-xs" :disabled="wolMutationPending" @click="cancelEditor">
+              {{ t('common.cancel') }}
             </Button>
           </div>
+          <Button
+            v-if="editor.exists && !confirmRemoval"
+            type="button"
+            variant="ghost"
+            size="sm"
+            class="h-8 text-xs text-destructive"
+            :disabled="wolMutationPending"
+            @click="askToRemoveAlias"
+          >
+            {{ t('atx.removeAlias') }}
+          </Button>
+        </form>
+
+        <div class="space-y-1">
+          <Separator />
+          <h3 class="text-xs font-medium">{{ t('atx.savedDevices') }}</h3>
+          <p v-if="wolLoadingDevices" role="status" class="text-xs text-muted-foreground">{{ t('common.loading') }}</p>
+          <p v-else-if="wolDevicesError === 'unsupported'" class="text-xs text-muted-foreground">
+            {{ t('atx.devicesUnsupported') }}
+          </p>
+          <div v-else-if="wolDevicesError" class="flex items-center gap-2 text-xs text-destructive">
+            <p role="alert">{{ t('atx.devicesLoadFailed') }}</p>
+            <Button variant="outline" size="sm" class="h-7 text-xs" :disabled="wolMutationPending" @click="loadWolDevices">
+              {{ t('common.retry') }}
+            </Button>
+          </div>
+          <p v-else-if="!wolDevices.length" class="text-xs text-muted-foreground">{{ t('atx.noSavedDevices') }}</p>
+          <ul v-if="wolDevices.length" class="max-h-40 space-y-1 overflow-y-auto">
+            <li v-for="device in wolDevices" :key="device.mac_address" class="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                class="h-auto min-w-0 flex-1 flex-col items-start gap-0 px-2 py-1 text-xs"
+                :title="device.alias"
+                @click="wolMacAddress = device.mac_address"
+              >
+                <span class="max-w-full truncate">{{ device.alias }}</span>
+                <span class="font-mono text-muted-foreground">{{ device.mac_address }}</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                :aria-label="`${t('atx.editAlias')} (${device.mac_address})`"
+                :title="t('atx.editAlias')"
+                :disabled="!canEditDevices"
+                @click="editAlias(device.mac_address, $event)"
+              >
+                <Pencil class="size-3.5" />
+              </Button>
+            </li>
+          </ul>
+        </div>
+
+        <p v-if="wolLoadingHistory" role="status" class="text-xs text-muted-foreground">{{ t('common.loading') }}</p>
+        <div v-else-if="wolHistoryError" class="flex items-center gap-2 text-xs text-destructive">
+          <p role="alert">{{ t('atx.historyLoadFailed') }}</p>
+          <Button variant="outline" size="sm" class="h-7 text-xs" @click="loadWolHistory">
+            {{ t('common.retry') }}
+          </Button>
+        </div>
+        <div v-if="recentDevices.length" class="space-y-1">
+          <Separator />
+          <h3 class="text-xs font-medium">{{ t('atx.recentMac') }}</h3>
+          <ul class="space-y-1">
+            <li v-for="device in recentDevices" :key="device.mac_address" class="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                class="h-8 flex-1 justify-start px-2 font-mono text-xs"
+                @click="wolMacAddress = device.mac_address"
+              >
+                {{ device.mac_address }}
+              </Button>
+              <Button
+                v-if="wolDevicesError !== 'unsupported'"
+                variant="ghost"
+                size="icon-sm"
+                :aria-label="`${t('atx.saveDevice')} (${device.mac_address})`"
+                :title="t('atx.saveDevice')"
+                :disabled="!canEditDevices"
+                @click="editAlias(device.mac_address, $event)"
+              >
+                <Plus class="size-3.5" />
+              </Button>
+            </li>
+          </ul>
         </div>
       </TabsContent>
     </Tabs>

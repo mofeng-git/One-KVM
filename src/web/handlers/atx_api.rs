@@ -1,3 +1,5 @@
+use axum::extract::Path;
+
 use super::*;
 
 use crate::atx::{AtxDriverType, AtxState, HddStatus, PowerStatus};
@@ -184,4 +186,70 @@ pub async fn atx_wol_history(
         .collect();
 
     Ok(Json(WolHistoryResponse { history }))
+}
+
+#[derive(Deserialize)]
+pub struct SaveWolDeviceRequest {
+    pub mac_address: String,
+    pub alias: String,
+}
+
+#[derive(Serialize)]
+pub struct WolDeviceEntry {
+    pub mac_address: String,
+    pub alias: String,
+}
+
+#[derive(Serialize)]
+pub struct WolDevicesResponse {
+    pub devices: Vec<WolDeviceEntry>,
+}
+
+pub async fn atx_wol_devices(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<WolDevicesResponse>> {
+    let devices = state
+        .db
+        .wol_devices()
+        .list()
+        .await?
+        .into_iter()
+        .map(|(mac_address, alias)| WolDeviceEntry { mac_address, alias })
+        .collect();
+    Ok(Json(WolDevicesResponse { devices }))
+}
+
+pub async fn atx_save_wol_device(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<SaveWolDeviceRequest>,
+) -> Result<Json<WolDeviceEntry>> {
+    let mac_address = normalize_wol_device_mac(&req.mac_address)?;
+    let alias = req.alias.trim();
+    if alias.is_empty() || alias.chars().count() > 64 || req.alias.chars().any(char::is_control) {
+        return Err(AppError::BadRequest(
+            "Device name must contain 1–64 characters without control characters".into(),
+        ));
+    }
+
+    if !state.db.wol_devices().upsert(&mac_address, alias).await? {
+        return Err(AppError::Conflict("Saved device limit reached".into()));
+    }
+    Ok(Json(WolDeviceEntry {
+        mac_address,
+        alias: alias.into(),
+    }))
+}
+
+pub async fn atx_remove_wol_device(
+    State(state): State<Arc<AppState>>,
+    Path(mac_address): Path<String>,
+) -> Result<Json<serde_json::Value>> {
+    let mac_address = normalize_wol_device_mac(&mac_address)?;
+    state.db.wol_devices().remove(&mac_address).await?;
+    Ok(Json(serde_json::json!({ "success": true })))
+}
+
+fn normalize_wol_device_mac(mac_address: &str) -> Result<String> {
+    crate::atx::normalize_wol_mac_address(mac_address)
+        .map_err(|_| AppError::BadRequest("Invalid MAC address".into()))
 }
