@@ -100,8 +100,17 @@ pub fn probe(package: &str, port: &str, static_env: &str) -> Vec<PathBuf> {
                 env::set_var(key, env::join_paths(paths).expect("native pkg-config path"));
             }
             let mut config = pkg_config::Config::new();
-            if let Ok(value) = env::var(static_env) {
-                config.statik(value == "1");
+            let static_requested = env::var(static_env).map(|value| value == "1").ok();
+            if let Some(enabled) = static_requested {
+                config.statik(enabled);
+            }
+            // pkg-config-rs leaves -lyuv unqualified under /usr, where the
+            // linker prefers libyuv.so even if libyuv.a is installed.
+            let force_static = package == "libyuv" && static_requested == Some(true);
+            if force_static {
+                // Emit link metadata ourselves so forced static libraries do not
+                // also receive a dynamic cargo:rustc-link-lib directive.
+                config.cargo_metadata(false);
             }
             let package_path = metadata.as_ref().map(|path| path.to_string_lossy());
             let library = config
@@ -109,6 +118,9 @@ pub fn probe(package: &str, port: &str, static_env: &str) -> Vec<PathBuf> {
                 .unwrap_or_else(|error| {
                     panic!("target pkg-config package {package} is required: {error}")
                 });
+            if force_static {
+                link_static_yuv(&library);
+            }
             println!(
                 "cargo:warning={package}: pkg-config {}, libraries {:?}",
                 library.version, library.link_paths
@@ -119,4 +131,33 @@ pub fn probe(package: &str, port: &str, static_env: &str) -> Vec<PathBuf> {
     };
     println!("cargo:warning={package}: target {target_os}, headers {includes:?}");
     includes
+}
+
+fn link_static_yuv(library: &pkg_config::Library) {
+    assert!(
+        library.libs.iter().any(|lib| lib == "yuv"),
+        "Expected -lyuv in libyuv.pc"
+    );
+    assert!(
+        library
+            .link_paths
+            .iter()
+            .any(|dir| dir.join("libyuv.a").is_file()),
+        "Missing libyuv.a in pkg-config search paths: {:?}",
+        library.link_paths
+    );
+    for path in &library.link_paths {
+        println!("cargo:rustc-link-search=native={}", path.display());
+    }
+    // Preserve the order of Libs and Libs.private (jpeg, stdc++, m).
+    for lib in &library.libs {
+        if lib == "yuv" {
+            println!("cargo:rustc-link-lib=static=yuv");
+        } else {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
+    for args in &library.ld_args {
+        println!("cargo:rustc-link-arg=-Wl,{}", args.join(","));
+    }
 }
