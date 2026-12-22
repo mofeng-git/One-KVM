@@ -1,0 +1,16 @@
+--- a/src/dnsmasq.c
++++ b/src/dnsmasq.c
+@@ -44,4 +44,5 @@
+ int main (int argc, char **argv)
+ {
++  const pid_t plugin_parent = getppid();
+   time_t now;
+   struct sigaction sigact;
+@@ -808,3 +809,7 @@
+ #ifdef HAVE_LINUX_NETWORK
++  /* One-KVM: setuid/setgid clear EmbeddedProcess's parent-death signal. */
++  if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) == -1 ||
++      getppid() != plugin_parent)
++    _exit(1);
+   free(hdr);
+   free(data);

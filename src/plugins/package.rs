@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use one_kvm_plugin_sdk::{Manifest, ABI, MAGIC, MAX_MANIFEST, MAX_PACKAGE};
+use one_kvm_plugin_sdk::{FieldCondition, Manifest, ABI, MAGIC, MAX_MANIFEST, MAX_PACKAGE};
 use tokio::{fs, io::AsyncReadExt};
 
 use crate::{AppError, Result};
@@ -52,6 +52,12 @@ fn valid_fields<'a>(keys: impl Iterator<Item = &'a str>) -> bool {
 }
 
 pub(super) fn validate(manifest: &Manifest) -> Result<()> {
+    let unknown_status = |condition: &FieldCondition| {
+        !manifest
+            .status_fields
+            .iter()
+            .any(|field| field.key == condition.key)
+    };
     if manifest.abi != ABI {
         return Err(AppError::BadRequest("Unsupported plugin ABI".into()));
     }
@@ -83,15 +89,14 @@ pub(super) fn validate(manifest: &Manifest) -> Result<()> {
                 .map(|field| field.key.as_str()),
         )
         || !valid_fields(manifest.actions.iter().map(|action| action.id.as_str()))
-        || manifest.actions.iter().any(|action| {
-            !action.label.has_text()
-                || action.when_status.iter().any(|condition| {
-                    !manifest
-                        .status_fields
-                        .iter()
-                        .any(|field| field.key == condition.key)
-                })
-        })
+        || manifest
+            .config_locked_when
+            .as_ref()
+            .is_some_and(unknown_status)
+        || manifest
+            .actions
+            .iter()
+            .any(|action| !action.label.has_text() || action.when_status.iter().any(unknown_status))
         || manifest
             .status_fields
             .iter()
@@ -176,6 +181,20 @@ pub(super) async fn write_json(path: &Path, data: &impl serde::Serialize) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_lock_must_reference_a_declared_status() {
+        let mut raw: serde_json::Value =
+            serde_json::from_str(include_str!("../../plugins/pxe/manifest.json")).unwrap();
+        raw["os"] = std::env::consts::OS.into();
+        raw["arch"] = std::env::consts::ARCH.into();
+        let mut manifest: Manifest = serde_json::from_value(raw).unwrap();
+        validate(&manifest).unwrap();
+        manifest.config_locked_when.as_mut().unwrap().key = "undeclared".into();
+        assert!(validate(&manifest).is_err());
+        manifest.config_locked_when = None;
+        validate(&manifest).unwrap();
+    }
 
     #[test]
     fn plugin_ids_are_safe_path_components() {

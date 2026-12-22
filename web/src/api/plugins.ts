@@ -35,6 +35,7 @@ export interface Plugin {
     menu: PluginMenu
     toolbar_icon?: 'scan_line' | 'wrench'
     config_schema: PluginField[]
+    config_locked_when?: { key: string; equals: ConfigValue }
     status_fields: PluginStatusField[]
     actions: {
       id: string

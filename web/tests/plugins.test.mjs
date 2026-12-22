@@ -20,6 +20,7 @@ test('first-party manifests use their intended destinations and localize display
     frpc: 'ext-remote-access',
     gostc: 'ext-remote-access',
     airferry: undefined,
+    pxe: 'plugin-menu-pxe',
   }
   for (const [id, expected] of Object.entries(destinations)) {
     const manifest = JSON.parse(readFileSync(new URL(`../../plugins/${id}/manifest.json`, import.meta.url)))

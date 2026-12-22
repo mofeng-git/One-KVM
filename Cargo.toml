@@ -1,5 +1,5 @@
 [workspace]
-members = ["libs/plugin-sdk", "plugins/rustdesk", "plugins/vnc", "plugins/rtsp", "plugins/easytier", "plugins/airferry", "plugins/easyfrp", "plugins/frpc", "plugins/gostc"]
+members = ["libs/plugin-sdk", "plugins/rustdesk", "plugins/vnc", "plugins/rtsp", "plugins/easytier", "plugins/airferry", "plugins/easyfrp", "plugins/frpc", "plugins/gostc", "plugins/pxe"]
 default-members = ["."]
 exclude = [
     "libs/airferry-core",

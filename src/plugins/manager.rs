@@ -279,7 +279,25 @@ impl PluginManager {
             }
         }
         let enabled = enabled.unwrap_or(plugin.enabled);
-        let restart = enabled != plugin.enabled || settings.config != plugin.settings.config;
+        let changed = settings.config != plugin.settings.config;
+        if changed {
+            if let (Some(condition), Some(worker)) =
+                (&plugin.manifest.config_locked_when, &plugin.worker)
+            {
+                // Use a fresh status. The last periodic check can predate a start/stop
+                // action in another management session by up to two seconds.
+                let session = worker.session.read().await.clone();
+                if let Some(session) = session.filter(|s| s.port().is_some()) {
+                    let status = probe_status(&self.http, &session).await?;
+                    if status.fields.get(&condition.key) == Some(&condition.equals) {
+                        return Err(AppError::Conflict(
+                            "Stop the active service before changing its configuration".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        let restart = enabled != plugin.enabled || changed;
         if settings != plugin.settings {
             write_json(&self.root.join(id).join("settings.json"), &settings).await?;
             plugin.settings = settings;
@@ -737,7 +755,7 @@ impl Supervisor {
 
     async fn monitor(&self, child: &mut Child, session: &Session) -> anyhow::Result<()> {
         let pid = child.id();
-        let port = tokio::select! {
+        tokio::select! {
             _ = self.cancel.cancelled() => return Ok(()),
             exit = child.wait() => anyhow::bail!("Plugin exited with {}", exit?),
             ready = tokio::time::timeout(Duration::from_secs(30), session.ready()) => ready?,
@@ -750,17 +768,9 @@ impl Supervisor {
                 exit = child.wait() => anyhow::bail!("Plugin exited with {}", exit?),
                 _ = timer.tick() => {}
             }
-            let probe = self
-                .http
-                .get(format!("http://127.0.0.1:{port}/health"))
-                .bearer_auth(&session.token)
-                .send();
             let status = tokio::select! {
                 _ = self.cancel.cancelled() => return Ok(()),
-                response = probe => match response.and_then(reqwest::Response::error_for_status) {
-                    Ok(response) => read_response::<Status>(response).await,
-                    Err(error) => Err(control_error(error)),
-                }
+                status = probe_status(&self.http, session) => status,
             };
             match status {
                 Ok(status) if status.error.is_none() => {
@@ -785,6 +795,18 @@ impl Supervisor {
             }
         }
     }
+}
+
+async fn probe_status(http: &reqwest::Client, session: &Session) -> Result<Status> {
+    let port = session.port().ok_or_else(unavailable)?;
+    let response = http
+        .get(format!("http://127.0.0.1:{port}/health"))
+        .bearer_auth(&session.token)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(control_error)?;
+    read_response(response).await
 }
 
 async fn collect_logs(

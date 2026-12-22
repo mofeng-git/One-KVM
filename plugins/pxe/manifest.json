@@ -1,0 +1,271 @@
+{
+  "abi": 1,
+  "id": "pxe",
+  "name": {
+    "en-US": "PXE network boot",
+    "zh-CN": "PXE 网络启动"
+  },
+  "version": "0.3.0",
+  "author": "SilentWind",
+  "description": {
+    "en-US": "Boot x86-64 PCs from the MSD library over a trusted wired LAN. Starting the plugin only indexes images.",
+    "zh-CN": "在可信有线局域网内从 MSD 镜像库启动 x86-64 电脑。启用插件只扫描镜像。"
+  },
+  "menu": {
+    "id": "pxe",
+    "label": {
+      "en-US": "PXE network boot",
+      "zh-CN": "PXE 网络启动"
+    }
+  },
+  "capabilities": [
+    "images"
+  ],
+  "default_enabled": false,
+  "config_locked_when": { "key": "serving", "equals": true },
+  "config_schema": [
+    {
+      "key": "interface",
+      "label": {
+        "en-US": "Interface",
+        "zh-CN": "网卡"
+      },
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "mode",
+      "label": {
+        "en-US": "Network mode",
+        "zh-CN": "网络模式"
+      },
+      "kind": "select",
+      "default": "proxy",
+      "choices": [
+        "proxy",
+        "server"
+      ],
+      "choice_labels": {
+        "proxy": {
+          "en-US": "DHCP proxy (existing router)",
+          "zh-CN": "DHCP 代理（已有路由器）"
+        },
+        "server": {
+          "en-US": "DHCP server (isolated LAN)",
+          "zh-CN": "独立 DHCP（隔离网络）"
+        }
+      }
+    },
+    {
+      "key": "pool_start",
+      "label": {
+        "en-US": "Pool start",
+        "zh-CN": "地址池起点"
+      },
+      "kind": "text",
+      "default": "",
+      "when": {
+        "key": "mode",
+        "equals": "server"
+      }
+    },
+    {
+      "key": "pool_end",
+      "label": {
+        "en-US": "Pool end",
+        "zh-CN": "地址池终点"
+      },
+      "kind": "text",
+      "default": "",
+      "when": {
+        "key": "mode",
+        "equals": "server"
+      }
+    },
+    {
+      "key": "lease_minutes",
+      "label": {
+        "en-US": "Lease (minutes)",
+        "zh-CN": "租期（分钟）"
+      },
+      "kind": "integer",
+      "default": 60,
+      "min": 2,
+      "max": 10080,
+      "when": {
+        "key": "mode",
+        "equals": "server"
+      }
+    },
+    {
+      "key": "gateway",
+      "label": {
+        "en-US": "Gateway (optional)",
+        "zh-CN": "网关（可选）"
+      },
+      "kind": "text",
+      "default": "",
+      "when": {
+        "key": "mode",
+        "equals": "server"
+      }
+    },
+    {
+      "key": "dns",
+      "label": {
+        "en-US": "DNS (optional)",
+        "zh-CN": "DNS（可选）"
+      },
+      "kind": "text",
+      "default": "",
+      "when": {
+        "key": "mode",
+        "equals": "server"
+      }
+    },
+    {
+      "key": "port",
+      "label": {
+        "en-US": "HTTP port",
+        "zh-CN": "HTTP 端口"
+      },
+      "kind": "integer",
+      "default": 8090,
+      "min": 1024,
+      "max": 65535
+    },
+    {
+      "key": "efi",
+      "label": {
+        "en-US": "UEFI driver",
+        "zh-CN": "UEFI 驱动"
+      },
+      "kind": "select",
+      "default": "snponly.efi",
+      "choices": [
+        "snponly.efi",
+        "ipxe.efi"
+      ]
+    },
+    {
+      "key": "library",
+      "label": {
+        "en-US": "Confirmed MSD library ID",
+        "zh-CN": "已确认的 MSD 目录标识"
+      },
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "selected",
+      "label": {
+        "en-US": "Published versions",
+        "zh-CN": "发布版本"
+      },
+      "kind": "string_list",
+      "default": []
+    }
+  ],
+  "status_fields": [
+    {
+      "key": "serving",
+      "label": {
+        "en-US": "Serving",
+        "zh-CN": "运行中"
+      }
+    },
+    {
+      "key": "url",
+      "label": {
+        "en-US": "HTTP address",
+        "zh-CN": "HTTP 地址"
+      }
+    },
+    {
+      "key": "smb",
+      "label": {
+        "en-US": "Windows setup shares",
+        "zh-CN": "Windows 安装源共享"
+      }
+    },
+    {
+      "key": "smb_bytes",
+      "label": {
+        "en-US": "SMB bytes read",
+        "zh-CN": "SMB 累计读取字节数"
+      }
+    },
+    {
+      "key": "interfaces",
+      "label": {
+        "en-US": "Interfaces",
+        "zh-CN": "网卡列表"
+      }
+    },
+    {
+      "key": "library",
+      "label": {
+        "en-US": "MSD library",
+        "zh-CN": "MSD 镜像库"
+      }
+    },
+    {
+      "key": "images",
+      "label": {
+        "en-US": "ISOs",
+        "zh-CN": "镜像"
+      }
+    },
+    {
+      "key": "truncated",
+      "label": {
+        "en-US": "List truncated",
+        "zh-CN": "已截断列表"
+      }
+    },
+    {
+      "key": "problem",
+      "label": {
+        "en-US": "Service issue",
+        "zh-CN": "服务提示"
+      }
+    }
+  ],
+  "actions": [
+    {
+      "id": "rescan",
+      "label": {
+        "en-US": "Rescan",
+        "zh-CN": "重新扫描"
+      }
+    },
+    {
+      "id": "start_serving",
+      "label": {
+        "en-US": "Start service",
+        "zh-CN": "启动服务"
+      },
+      "confirm": true,
+      "when_status": [
+        {
+          "key": "serving",
+          "equals": false
+        }
+      ]
+    },
+    {
+      "id": "stop_serving",
+      "label": {
+        "en-US": "Stop service",
+        "zh-CN": "停止服务"
+      },
+      "confirm": true,
+      "when_status": [
+        {
+          "key": "serving",
+          "equals": true
+        }
+      ]
+    }
+  ]
+}

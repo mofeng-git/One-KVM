@@ -1,0 +1,31 @@
+--- a/src/cmdline.h
++++ b/src/cmdline.h
+@@ -29,0 +30 @@
++extern char cmdline_alias[32];
+--- a/src/cmdline.c
++++ b/src/cmdline.c
+@@ -34,0 +35,3 @@
++/** Optional root directory alias on the virtual disk */
++char cmdline_alias[32];
++
+@@ -98 +101,5 @@
+-		if ( strcmp ( key, "rawbcd" ) == 0 ) {
++		if ( strcmp ( key, "alias" ) == 0 ) {
++			if ( ( ! value ) || ( strlen ( value ) >= sizeof ( cmdline_alias ) ) )
++				die ( "Invalid alias\n" );
++			memcpy ( cmdline_alias, value, strlen ( value ) + 1 );
++		} else if ( strcmp ( key, "rawbcd" ) == 0 ) {
+--- a/src/vdisk.c
++++ b/src/vdisk.c
+@@ -33,0 +34 @@
++#include "cmdline.h"
+@@ -272,0 +274,3 @@
++	if ( cmdline_alias[0] )
++		dirent = vdisk_directory_entry ( dirent, cmdline_alias, 0,
++						 VDISK_DIRECTORY, VDISK_BOOT_CLUSTER );
+--- a/src/main.c
++++ b/src/main.c
+@@ -371 +371,2 @@
+-	} else if ( strcasecmp ( ( name + strlen ( name ) - 4 ),
++	} else if ( ( strlen ( name ) >= 4 ) &&
++		    strcasecmp ( ( name + strlen ( name ) - 4 ),

@@ -12,6 +12,7 @@ passthrough = [
     "ONE_KVM_EASYFRPC",
     "ONE_KVM_FRPC",
     "ONE_KVM_GOSTC",
+    "ONE_KVM_PXE_ASSETS",
     "ONE_KVM_ALLWINNER_SOURCE_DIR",
 ]
 

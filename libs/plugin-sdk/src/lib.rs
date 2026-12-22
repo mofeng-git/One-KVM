@@ -66,6 +66,9 @@ pub struct Manifest {
     pub toolbar_icon: Option<ToolbarIcon>,
     #[serde(default)]
     pub config_schema: Vec<Field>,
+    /// Refuse configuration changes that would restart a busy service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_locked_when: Option<FieldCondition>,
     #[serde(default)]
     pub status_fields: Vec<StatusField>,
     #[serde(default)]

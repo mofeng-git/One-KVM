@@ -6,7 +6,12 @@ cd "$project_dir"
 
 target="${1:-$(rustc -vV | sed -n 's/^host: //p')}"
 if (( $# > 0 )); then shift; fi
-if (( $# == 0 )); then set -- rustdesk vnc rtsp easytier airferry easyfrp frpc gostc; fi
+if (( $# == 0 )); then
+    set -- rustdesk vnc rtsp easytier airferry easyfrp frpc gostc
+    case "$target" in
+        x86_64-*-linux-*|aarch64-*-linux-*) set -- "$@" pxe ;;
+    esac
+fi
 cargo_tool="${ONE_KVM_PLUGIN_CARGO:-cargo}"
 target_dir="${CARGO_TARGET_DIR:-target}"
 mkdir -p "$target_dir"
@@ -16,6 +21,11 @@ packages=()
 for plugin in "$@"; do
     case "$plugin" in
         rustdesk|vnc|rtsp|airferry) ;;
+        pxe)
+            [[ "$target" == *-linux-* ]] || { echo "PXE requires Linux." >&2; exit 1; }
+            export ONE_KVM_PXE_ASSETS=build/.plugin-build/pxe
+            bash plugins/pxe/prepare.sh "$ONE_KVM_PXE_ASSETS"
+            ;;
         easytier|easyfrp|frpc|gostc)
             case "$plugin" in
                 easytier) variable=ONE_KVM_EASYTIER_CORE; tool=easytier; binary=easytier-core ;;
