@@ -372,7 +372,7 @@ impl Streamer {
         } else {
             devices
                 .into_iter()
-                .find(|d| d.path.to_string_lossy() == device_path)
+                .find(|d| crate::video::device::same_device_path(&d.path, device_path))
                 .ok_or_else(|| AppError::VideoError("Video device not found".to_string()))?
         };
 

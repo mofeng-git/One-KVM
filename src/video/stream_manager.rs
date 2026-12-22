@@ -487,6 +487,24 @@ impl VideoStreamManager {
         );
 
         if mode == StreamMode::WebRTC {
+            // `update_video_config` is a no-op when the geometry is unchanged, so a
+            // device-only change (e.g. two identical capture cards) must release the
+            // pipeline explicitly, otherwise sessions keep reading the old device.
+            let (current_device, _, _, _, _) = self.streamer.current_capture_config().await;
+            if capture_device_changed(current_device.as_deref(), device_path) {
+                match self
+                    .webrtc_streamer
+                    .close_all_sessions_and_release_device()
+                    .await
+                {
+                    Ok(count) => info!(
+                        "Capture device changed, closed {} WebRTC sessions and released pipeline",
+                        count
+                    ),
+                    Err(e) => warn!("Failed to release WebRTC pipeline on device change: {}", e),
+                }
+            }
+
             // Stop the shared pipeline before replacing the capture source so WebRTC
             // sessions do not stay attached to a stale frame source.
             self.webrtc_streamer
@@ -861,10 +879,26 @@ fn codec_to_string(codec: crate::video::codec::VideoCodecType) -> String {
     }
 }
 
+/// Whether a requested capture device differs from the one currently configured.
+fn capture_device_changed(current: Option<&std::path::Path>, requested: &str) -> bool {
+    match current {
+        Some(current) => !crate::video::device::same_device_path(current, requested),
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::video::codec::VideoCodecType;
+
+    #[test]
+    fn test_capture_device_changed() {
+        let dev0 = std::path::Path::new("/dev/video0");
+        assert!(!capture_device_changed(None, "/dev/video0"));
+        assert!(!capture_device_changed(Some(dev0), "/dev/video0"));
+        assert!(capture_device_changed(Some(dev0), "/dev/video2"));
+    }
 
     #[test]
     fn test_codec_to_string() {

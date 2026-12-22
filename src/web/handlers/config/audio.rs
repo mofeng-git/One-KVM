@@ -30,6 +30,7 @@ pub async fn update_audio_config(
     let new_audio_config = state.config.get().audio.clone();
 
     apply_audio_config(&state, &new_audio_config).await?;
+    crate::targets::sync_active_target(&state.config).await;
 
     Ok(Json(new_audio_config))
 }

@@ -328,6 +328,24 @@ pub(super) fn select_recovery_device(
     devices: &[AudioDeviceInfo],
     preferred: &str,
 ) -> Option<AudioDeviceInfo> {
+    select_recovery_device_with(
+        devices,
+        preferred,
+        crate::utils::recovery::strict_device_recovery(),
+    )
+}
+
+fn select_recovery_device_with(
+    devices: &[AudioDeviceInfo],
+    preferred: &str,
+    strict: bool,
+) -> Option<AudioDeviceInfo> {
+    if strict {
+        return devices
+            .iter()
+            .find(|device| !preferred.trim().is_empty() && device.name == preferred)
+            .cloned();
+    }
     devices
         .iter()
         .find(|device| !preferred.trim().is_empty() && device.name == preferred)
@@ -389,6 +407,19 @@ mod tests {
 
         control.finish(completed);
         assert!(control.is_current(current));
+    }
+
+    #[test]
+    fn strict_recovery_only_accepts_the_requested_device() {
+        let devices = vec![device("hw:1,0", true, true), device("hw:2,0", true, true)];
+        assert_eq!(
+            select_recovery_device_with(&devices, "hw:2,0", true)
+                .unwrap()
+                .name,
+            "hw:2,0"
+        );
+        assert!(select_recovery_device_with(&devices, "hw:3,0", true).is_none());
+        assert!(select_recovery_device_with(&devices, "", true).is_none());
     }
 
     #[test]

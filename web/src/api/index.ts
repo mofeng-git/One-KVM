@@ -799,6 +799,7 @@ export {
   redfishConfigApi,
   webConfigApi,
   watchdogConfigApi,
+  targetsApi,
   type RedfishConfigResponse,
   type RedfishConfigUpdate,
   type WebConfig,

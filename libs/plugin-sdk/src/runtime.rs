@@ -18,7 +18,7 @@ use tokio::{io::AsyncReadExt, net::TcpListener, sync::mpsc};
 
 use crate::{
     types::{KeyboardEvent, MouseEvent},
-    Bitrate, Codec, Frame, Status, VideoInfo, MAX_FRAME,
+    Bitrate, Codec, Frame, Status, TargetList, VideoInfo, MAX_FRAME,
 };
 
 #[derive(Clone)]
@@ -111,6 +111,18 @@ impl Client {
 
     pub async fn reset_hid(&self) -> Result<()> {
         self.post("/v1/hid/reset", &()).await
+    }
+
+    /// Target computers (requires the `targets` capability).
+    pub async fn list_targets(&self) -> Result<TargetList> {
+        Ok(self.get("/v1/targets").await?.json().await?)
+    }
+
+    /// Make target `id` active (requires the `targets` capability). Video, HID
+    /// and audio streams restart on the new target; watch `target.changed`
+    /// events to follow switches made elsewhere.
+    pub async fn switch_target(&self, id: &str) -> Result<()> {
+        self.post(&format!("/v1/targets/{id}/activate"), &()).await
     }
 
     pub async fn images_dir(&self) -> Result<PathBuf> {

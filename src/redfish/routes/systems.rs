@@ -9,8 +9,62 @@ use std::sync::Arc;
 use tracing::info;
 
 use super::super::schema::*;
-use super::{empty_collection, get_power_state, service_unavailable, validate_id, RESOURCE_ID};
+use super::{
+    empty_collection, get_power_state, resource_not_found, service_unavailable, validate_id,
+    RESOURCE_ID,
+};
+use crate::atx::{AtxAction, PowerStatus};
+use crate::config::{AppConfig, TargetConfig};
+use crate::error::AppError;
 use crate::state::AppState;
+
+/// System ids: `1` for a single-target controller, otherwise one per target.
+pub(crate) fn system_ids(config: &AppConfig) -> Vec<String> {
+    match config.targets.as_ref() {
+        Some(targets) => targets.items.iter().map(|target| target.id.clone()).collect(),
+        None => vec![RESOURCE_ID.to_string()],
+    }
+}
+
+/// The target behind a system id in multi-target mode. `1` keeps meaning the
+/// active target for clients written for a single system.
+fn resolve_target(state: &AppState, system_id: &str) -> Result<Option<TargetConfig>, Response> {
+    let config = state.config.get();
+    let Some(targets) = config.targets.as_ref() else {
+        return validate_id(system_id).map_or(Ok(None), Err);
+    };
+    let target = if system_id == RESOURCE_ID {
+        targets.active()
+    } else {
+        targets.get(system_id)
+    };
+    target.cloned().map(Some).ok_or_else(resource_not_found)
+}
+
+fn power_state_name(status: PowerStatus) -> &'static str {
+    match status {
+        PowerStatus::On => "On",
+        PowerStatus::Off => "Off",
+        PowerStatus::Unknown => "Unknown",
+    }
+}
+
+async fn system_power_state(state: &Arc<AppState>, target: Option<&TargetConfig>) -> &'static str {
+    match target {
+        Some(target) => power_state_name(crate::targets::power::power_status(state, &target.id).await),
+        None => get_power_state(state).await,
+    }
+}
+
+fn error_response(error: AppError) -> Response {
+    let status = match &error {
+        AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+        AppError::NotFound(_) => StatusCode::NOT_FOUND,
+        AppError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, Json(RedfishError::general_error(&error.to_string()))).into_response()
+}
 
 pub(crate) fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
@@ -30,14 +84,19 @@ pub(crate) fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .with_state(state)
 }
 
-fn build_computer_system(system_id: &str, power_state: &str, boot: Boot) -> ComputerSystem {
+fn build_computer_system(
+    system_id: &str,
+    target: Option<&TargetConfig>,
+    power_state: &str,
+    boot: Boot,
+) -> ComputerSystem {
     ComputerSystem {
         odata_type: "#ComputerSystem.v1_20_0.ComputerSystem".to_string(),
         odata_id: format!("/redfish/v1/Systems/{}", system_id),
         odata_context: "/redfish/v1/$metadata#ComputerSystem.ComputerSystem".to_string(),
         odata_etag: "W/\"168\"".to_string(),
         id: system_id.to_string(),
-        name: "Managed System".to_string(),
+        name: target.map_or_else(|| "Managed System".to_string(), |target| target.name.clone()),
         description: "The managed computer system connected via One-KVM".to_string(),
         system_type: "Physical".to_string(),
         asset_tag: String::new(),
@@ -81,14 +140,18 @@ fn build_computer_system(system_id: &str, power_state: &str, boot: Boot) -> Comp
     }
 }
 
-async fn systems_collection() -> Json<Collection<ODataLink>> {
+async fn systems_collection(State(state): State<Arc<AppState>>) -> Json<Collection<ODataLink>> {
+    let members = system_ids(&state.config.get())
+        .iter()
+        .map(|id| odata_ref(&format!("/redfish/v1/Systems/{}", id)))
+        .collect();
     Json(empty_collection(
         "#ComputerSystemCollection.ComputerSystemCollection",
         "/redfish/v1/Systems",
         "/redfish/v1/$metadata#ComputerSystemCollection.ComputerSystemCollection",
         "Computer System Collection",
         "Collection of Computer Systems",
-        vec![odata_ref("/redfish/v1/Systems/1")],
+        members,
     ))
 }
 
@@ -96,13 +159,15 @@ async fn system_detail(
     State(state): State<Arc<AppState>>,
     Path(system_id): Path<String>,
 ) -> Response {
-    if let Some(resp) = validate_id(&system_id) {
-        return resp;
-    }
+    let target = match resolve_target(&state, &system_id) {
+        Ok(target) => target,
+        Err(resp) => return resp,
+    };
 
-    let power_state = get_power_state(&state).await;
+    let power_state = system_power_state(&state, target.as_ref()).await;
     let system = build_computer_system(
         &system_id,
+        target.as_ref(),
         power_state,
         Boot {
             boot_source_override_enabled: "Disabled".to_string(),
@@ -120,9 +185,10 @@ async fn system_patch(
     Path(system_id): Path<String>,
     Json(req): Json<ComputerSystemPatchRequest>,
 ) -> Response {
-    if let Some(resp) = validate_id(&system_id) {
-        return resp;
-    }
+    let target = match resolve_target(&state, &system_id) {
+        Ok(target) => target,
+        Err(resp) => return resp,
+    };
 
     if let Some(boot) = &req.boot {
         if let Some(target) = &boot.boot_source_override_target {
@@ -133,7 +199,7 @@ async fn system_patch(
         }
     }
 
-    let power_state = get_power_state(&state).await;
+    let power_state = system_power_state(&state, target.as_ref()).await;
     let boot = match req.boot {
         Some(b) => Boot {
             boot_source_override_enabled: b
@@ -151,7 +217,7 @@ async fn system_patch(
         },
     };
 
-    let system = build_computer_system(&system_id, power_state, boot);
+    let system = build_computer_system(&system_id, target.as_ref(), power_state, boot);
     Json(system).into_response()
 }
 
@@ -160,8 +226,12 @@ async fn system_reset(
     Path(system_id): Path<String>,
     Json(req): Json<ResetRequest>,
 ) -> Response {
-    if let Some(resp) = validate_id(&system_id) {
-        return resp;
+    let target = match resolve_target(&state, &system_id) {
+        Ok(target) => target,
+        Err(resp) => return resp,
+    };
+    if let Some(target) = target {
+        return target_reset(&state, &target, &req.reset_type).await;
     }
 
     let result = {
@@ -208,8 +278,45 @@ async fn system_reset(
     }
 }
 
-async fn system_set_default_boot_order(Path(system_id): Path<String>) -> Response {
-    if let Some(resp) = validate_id(&system_id) {
+/// Reset action for a target in multi-target mode, without switching to it.
+async fn target_reset(state: &AppState, target: &TargetConfig, reset_type: &str) -> Response {
+    use crate::targets::power;
+    let result = match reset_type {
+        // Power on through ATX when wired, otherwise Wake-on-LAN.
+        "On" | "ForceOn" => power::power_on(state, &target.id).await,
+        "PushPowerButton" => power::press(state, &target.id, AtxAction::Short).await,
+        "ForceOff" | "GracefulShutdown" => power::press(state, &target.id, AtxAction::Long).await,
+        "ForceRestart" | "GracefulRestart" | "PowerCycle" => {
+            power::press(state, &target.id, AtxAction::Reset).await
+        }
+        other => {
+            return (
+                StatusCode::NOT_ACCEPTABLE,
+                Json(RedfishError::action_not_supported(other)),
+            )
+                .into_response()
+        }
+    };
+    match result {
+        Ok(()) => {
+            info!(
+                "Redfish: System reset '{}' executed for target {} ({})",
+                reset_type, target.id, target.name
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(error) => {
+            tracing::warn!("Redfish: System reset for target {} failed: {}", target.id, error);
+            error_response(error)
+        }
+    }
+}
+
+async fn system_set_default_boot_order(
+    State(state): State<Arc<AppState>>,
+    Path(system_id): Path<String>,
+) -> Response {
+    if let Err(resp) = resolve_target(&state, &system_id) {
         return resp;
     }
 
@@ -218,4 +325,45 @@ async fn system_set_default_boot_order(Path(system_id): Path<String>) -> Respons
         system_id
     );
     StatusCode::NO_CONTENT.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::TargetsConfig;
+
+    #[test]
+    fn system_ids_follow_targets() {
+        assert_eq!(system_ids(&AppConfig::default()), vec!["1"]);
+        let target = |id: &str| TargetConfig {
+            id: id.into(),
+            name: id.into(),
+            ..Default::default()
+        };
+        let config = AppConfig {
+            targets: Some(TargetsConfig {
+                items: vec![target("a1"), target("b2")],
+                active_id: Some("b2".into()),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(system_ids(&config), vec!["a1", "b2"]);
+    }
+
+    #[test]
+    fn system_name_is_the_target_name() {
+        let target = TargetConfig {
+            id: "a1".into(),
+            name: "NUC 1".into(),
+            ..Default::default()
+        };
+        let boot = || Boot {
+            boot_source_override_enabled: "Disabled".to_string(),
+            boot_source_override_mode: None,
+            boot_source_override_target: None,
+            uefi_target_boot_source_override: None,
+        };
+        assert_eq!(build_computer_system("a1", Some(&target), "On", boot()).name, "NUC 1");
+        assert_eq!(build_computer_system("1", None, "On", boot()).name, "Managed System");
+    }
 }

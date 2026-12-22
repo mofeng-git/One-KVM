@@ -39,6 +39,7 @@ import ChangePasswordDialog from '@/components/ChangePasswordDialog.vue'
 import ConsoleHeaderActions from '@/components/ConsoleHeaderActions.vue'
 import { provideConsoleAppearance } from '@/composables/useConsoleAppearance'
 import ConsoleStatusSummary, { type ConsoleStatusItem } from '@/components/ConsoleStatusSummary.vue'
+import TargetPicker from '@/components/TargetPicker.vue'
 import InfoBar from '@/components/InfoBar.vue'
 import VirtualKeyboard from '@/components/VirtualKeyboard.vue'
 import StatsSheet from '@/components/StatsSheet.vue'
@@ -3216,6 +3217,7 @@ onUnmounted(() => {
               <BrandMark size="sm" class="sm:hidden" />
               <span class="font-bold text-sm sm:text-lg">One-KVM</span>
             </div>
+            <TargetPicker />
             <ConsoleStatusSummary
               v-if="consoleLayout !== 'current'"
               :items="consoleStatusItems"

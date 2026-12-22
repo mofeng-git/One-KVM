@@ -169,6 +169,22 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/atx/power", post(handlers::atx_power))
         .route("/atx/wol", post(handlers::atx_wol))
         .route("/atx/wol/history", get(handlers::atx_wol_history))
+        // Target computers (multi-target controllers)
+        .route(
+            "/targets",
+            get(handlers::targets::list_targets).post(handlers::targets::create_target),
+        )
+        .route("/targets/mode", put(handlers::targets::set_target_mode))
+        .route(
+            "/targets/{id}",
+            patch(handlers::targets::update_target).delete(handlers::targets::delete_target),
+        )
+        .route(
+            "/targets/{id}/activate",
+            post(handlers::targets::activate_target),
+        )
+        .route("/targets/{id}/wake", post(handlers::targets::wake_target))
+        .route("/targets/{id}/power", post(handlers::targets::power_target))
         // Device discovery endpoints
         .route("/devices/atx", get(handlers::devices::list_atx_devices))
         // Extension management endpoints
