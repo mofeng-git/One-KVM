@@ -169,8 +169,9 @@
   line-height: 21px;
 }
 .settings-page .settings-field {
+  --field-label-width: 180px;
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-columns: var(--field-label-width) minmax(0, 1fr);
   align-items: start;
   gap: 8px 24px;
   min-width: 0;
@@ -194,6 +195,41 @@
 .settings-page .settings-field > [data-slot='select-trigger'],
 .settings-page .settings-field [data-slot='select-trigger'] {
   width: 100%;
+}
+@media (min-width: 768px) {
+  @container hid (min-width: 36rem) {
+    .settings-page .hid-driver-row {
+      grid-template-columns: var(--field-label-width) minmax(0, 1fr) auto;
+      align-items: center;
+    }
+    .settings-page .hid-driver-row > [data-slot='select-trigger'] {
+      grid-row: 1;
+    }
+    .settings-page .hid-baudrate-row {
+      display: grid;
+      grid-template-columns: auto 7rem;
+      align-items: baseline;
+      gap: 12px;
+    }
+  }
+  @container hid (width < 36rem) {
+    .settings-page :is(.hid-driver-row, .hid-device-row) {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      align-items: stretch;
+    }
+    .settings-page .hid-device-row > [data-slot='label'] {
+      padding-top: 0;
+    }
+  }
+}
+.settings-page .hid-baudrate-row > [data-slot='label'] {
+  display: block;
+  margin-bottom: 7px;
+}
+.settings-page[data-section='targets'] [data-slot='select-trigger'] {
+  max-width: 100%;
 }
 .settings-page .settings-field-list {
   display: grid;
@@ -374,7 +410,7 @@
     margin-inline: 24px;
   }
   .settings-page .settings-field {
-    grid-template-columns: 150px minmax(0, 1fr);
+    --field-label-width: 150px;
   }
   .settings-page .settings-compare-grid {
     grid-template-columns: 1fr;
@@ -412,6 +448,9 @@
     justify-content: flex-start;
     gap: 8px;
     flex-wrap: wrap;
+  }
+  .settings-page[data-section='targets'] .settings-card-actions {
+    width: auto;
   }
   .settings-card-actions [data-slot='button'] {
     padding-inline: 10px;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
 import { useTargetsStore } from '@/stores/targets'
@@ -11,19 +11,15 @@ import {
 } from '@/components/ui/alert-dialog'
 
 /** Turns multi-computer mode on or off. */
-const emit = defineEmits<{ (event: 'enabled', activeId: string | null): void }>()
 const { t } = useI18n()
 const targets = useTargetsStore()
 const busy = ref(false)
 const confirmDisable = ref(false)
 
-onMounted(() => { void targets.load().catch(() => {}) })
-
 async function apply(enabled: boolean) {
   busy.value = true
   try {
     await targets.setEnabled(enabled)
-    if (enabled) emit('enabled', targets.activeId)
   } catch {
     // request() already reported the error.
   } finally {

@@ -30,6 +30,15 @@ pub struct VideoConfig {
     pub quality: u32,
 }
 
+impl VideoConfig {
+    /// Managed computers need a specific capture device, including on older configs.
+    pub(crate) fn explicit_device(&self) -> Option<&str> {
+        self.device
+            .as_deref()
+            .filter(|path| !path.trim().is_empty() && !path.trim().eq_ignore_ascii_case("auto"))
+    }
+}
+
 impl Default for VideoConfig {
     fn default() -> Self {
         Self {

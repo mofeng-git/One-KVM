@@ -37,7 +37,7 @@ const MIN_CAPTURE_FRAME_SIZE: usize = 128;
 /// Streamer configuration
 #[derive(Debug, Clone)]
 pub struct StreamerConfig {
-    /// Device path (None = auto-detect)
+    /// Device path (None allows auto-detection only outside managed mode)
     pub device_path: Option<PathBuf>,
     /// Desired resolution
     pub resolution: Resolution,
@@ -325,6 +325,13 @@ impl Streamer {
         resolution: Resolution,
         fps: u32,
     ) -> Result<()> {
+        if crate::utils::recovery::requires_bound_video()
+            && device_path.eq_ignore_ascii_case("auto")
+        {
+            return Err(AppError::BadRequest(
+                "Select a capture device for this computer".into(),
+            ));
+        }
         // Set config_changing flag to prevent frontend mode sync during config change
         self.config_changing
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -349,20 +356,6 @@ impl Streamer {
         resolution: Resolution,
         fps: u32,
     ) -> Result<()> {
-        // Publish "config changing" event
-        self.publish_event(SystemEvent::StreamConfigChanging {
-            transition_id: None,
-            reason: "device_switch".to_string(),
-        })
-        .await;
-
-        // Surface a "device busy" state so the frontend can render a
-        // "please wait" overlay for the (short) duration of the config
-        // change.  The capture loop itself will flip to `Streaming` once
-        // the first frame of the new geometry arrives.
-        *self.state.write().await = StreamerState::Busy;
-        self.publish_event(self.current_state_event().await).await;
-
         let devices = enumerate_devices()?;
         let device = if device_path.eq_ignore_ascii_case("auto") {
             devices
@@ -380,6 +373,20 @@ impl Streamer {
         let format = resolved.format;
         let resolution = resolved.resolution;
         let fps = resolved.fps;
+
+        // Publish "config changing" event
+        self.publish_event(SystemEvent::StreamConfigChanging {
+            transition_id: None,
+            reason: "device_switch".to_string(),
+        })
+        .await;
+
+        // Surface a "device busy" state so the frontend can render a
+        // "please wait" overlay for the (short) duration of the config
+        // change.  The capture loop itself will flip to `Streaming` once
+        // the first frame of the new geometry arrives.
+        *self.state.write().await = StreamerState::Busy;
+        self.publish_event(self.current_state_event().await).await;
 
         // IMPORTANT: Disconnect all MJPEG clients FIRST before stopping capture
         // This prevents race conditions where clients try to reconnect and reopen the device
@@ -432,6 +439,11 @@ impl Streamer {
 
     /// Initialize with auto-detected device
     pub async fn init_auto(self: &Arc<Self>) -> Result<()> {
+        if crate::utils::recovery::requires_bound_video() {
+            return Err(AppError::VideoError(
+                "No capture device available for the active computer".into(),
+            ));
+        }
         info!("Auto-detecting video device...");
 
         let device = find_best_device()?;

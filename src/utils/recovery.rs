@@ -7,16 +7,20 @@
 //! devices attached, those fallbacks can pick up the wrong one, so strict mode
 //! only accepts the exact same device.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-static STRICT_DEVICE_RECOVERY: AtomicBool = AtomicBool::new(false);
+static MANAGED_TARGETS: AtomicUsize = AtomicUsize::new(0);
 
-/// Enable or disable strict device recovery.
-pub fn set_strict_device_recovery(strict: bool) {
-    STRICT_DEVICE_RECOVERY.store(strict, Ordering::Relaxed);
+pub fn set_managed_target_count(count: usize) {
+    MANAGED_TARGETS.store(count, Ordering::Relaxed);
 }
 
-/// Whether recovery must only reattach to the exact same device.
+/// Even the first managed computer must use its own capture device.
+pub fn requires_bound_video() -> bool {
+    MANAGED_TARGETS.load(Ordering::Relaxed) > 0
+}
+
+/// Whether audio recovery must only reattach to the exact same device.
 pub fn strict_device_recovery() -> bool {
-    STRICT_DEVICE_RECOVERY.load(Ordering::Relaxed)
+    MANAGED_TARGETS.load(Ordering::Relaxed) > 1
 }

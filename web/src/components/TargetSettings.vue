@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { ArrowRightLeft, Pencil, Plus, Power, Trash2 } from 'lucide-vue-next'
+import { ArrowRightLeft, Pencil, Plus, RadioTower, Trash2, TriangleAlert } from 'lucide-vue-next'
 import { configApi, type DeviceList } from '@/api'
 import type { TargetView } from '@/types/generated'
-import { useTargetsStore } from '@/stores/targets'
+import { targetVideoDevice, useTargetsStore } from '@/stores/targets'
 import { usesCh9329 } from '@/lib/hidGuide'
 import CardTitle from '@/components/SettingsCardTitle.vue'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -20,8 +20,6 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 
-/** Multi-computer mode switch and the list of computers. */
-const props = defineProps<{ active: boolean }>()
 const emit = defineEmits<{ (event: 'open', id: string): void }>()
 const { t } = useI18n()
 const targets = useTargetsStore()
@@ -32,26 +30,16 @@ const addName = ref('')
 const adding = ref(false)
 const deleteTarget = ref<TargetView | null>(null)
 
-async function refresh() {
+onMounted(async () => {
   try {
-    const [, deviceList] = await Promise.all([targets.load(), configApi.listDevices()])
-    devices.value = deviceList
+    devices.value = await configApi.listDevices()
   } catch {
     // request() already reported the error.
   }
-}
-
-let stopListening: (() => void) | null = null
-watch(() => props.active, (active) => {
-  if (active) {
-    void refresh()
-    stopListening ??= targets.listen()
-  }
-}, { immediate: true })
-onUnmounted(() => stopListening?.())
+})
 
 function videoLabel(item: TargetView): { text: string; missing: boolean } {
-  if (!item.target.video.device) return { text: t('targets.auto'), missing: false }
+  if (!targetVideoDevice(item)) return { text: t('targets.videoUnset'), missing: true }
   if (!item.video_node) return { text: t('targets.missing'), missing: true }
   const device = devices.value?.video.find(entry => entry.path === item.video_node)
   return { text: device ? `${device.name} (${item.video_node})` : item.video_node, missing: false }
@@ -78,12 +66,19 @@ function powerLabel(item: TargetView): string {
   return parts.join(' · ') || t('targets.none')
 }
 
+const rows = computed(() => targets.items.map(item => ({
+  item,
+  video: videoLabel(item),
+  hid: hidLabel(item),
+})))
+
 function openAdd() {
   addName.value = ''
   addOpen.value = true
 }
 
 async function add() {
+  if (adding.value) return
   const name = addName.value.trim()
   if (!name) {
     toast.error(t('targets.nameRequired'))
@@ -132,9 +127,9 @@ async function confirmDelete() {
 </script>
 
 <template>
-<Card v-if="targets.enabled">
+<Card>
   <CardHeader class="settings-card-heading">
-    <CardTitle :help="t('targets.desc')">{{ t('targets.title') }}</CardTitle>
+    <CardTitle>{{ t('targets.title') }}</CardTitle>
     <div class="settings-card-actions">
       <Button size="sm" @click="openAdd">
         <Plus class="size-4 mr-2" />
@@ -143,9 +138,9 @@ async function confirmDelete() {
     </div>
   </CardHeader>
   <CardContent>
-    <div class="rounded-md border overflow-x-auto">
-      <Table class="min-w-[720px]">
-        <TableHeader>
+    <div class="@container rounded-md border">
+      <Table>
+        <TableHeader class="@max-3xl:hidden">
           <TableRow class="bg-muted/40 hover:bg-muted/40">
             <TableHead>{{ t('targets.name') }}</TableHead>
             <TableHead>{{ t('targets.tabVideo') }}</TableHead>
@@ -155,42 +150,55 @@ async function confirmDelete() {
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow v-for="item in targets.items" :key="item.target.id"
-            class="cursor-pointer" @click="emit('open', item.target.id)">
-            <TableCell>
+          <TableRow v-for="{ item, video, hid } in rows" :key="item.target.id"
+            class="cursor-pointer @max-3xl:grid @max-3xl:gap-1.5 @max-3xl:p-3" @click="emit('open', item.target.id)">
+            <TableCell class="@max-3xl:min-w-0 @max-3xl:p-0">
               <div class="flex items-center gap-2">
-                <span class="font-medium truncate max-w-[160px]" :title="item.target.name">
+                <button type="button" class="truncate font-medium hover:underline @3xl:max-w-40"
+                  :title="item.target.name" @click.stop="emit('open', item.target.id)">
                   {{ item.target.name }}
-                </span>
+                </button>
                 <Badge v-if="item.target.id === targets.activeId" variant="secondary">
-                  {{ t('targets.active') }}
+                  <span class="size-1.5 rounded-full bg-success" />{{ t('targets.active') }}
                 </Badge>
               </div>
             </TableCell>
-            <TableCell class="text-xs">
-              <span :class="videoLabel(item).missing && 'text-destructive'"
-                :title="item.target.video.device ?? ''">{{ videoLabel(item).text }}</span>
+            <TableCell class="text-xs whitespace-normal wrap-anywhere @max-3xl:flex @max-3xl:gap-2 @max-3xl:p-0">
+              <span class="text-muted-foreground @3xl:hidden">{{ t('targets.tabVideo') }}</span>
+              <span class="inline-flex items-center gap-1" :class="video.missing && 'text-warning'"
+                :title="targetVideoDevice(item) ?? ''">
+                <TriangleAlert v-if="video.missing" class="size-3.5 shrink-0" />
+                {{ video.text }}
+              </span>
             </TableCell>
-            <TableCell class="text-xs">
-              <span :class="hidLabel(item).missing && 'text-destructive'">{{ hidLabel(item).text }}</span>
+            <TableCell class="text-xs whitespace-normal wrap-anywhere @max-3xl:flex @max-3xl:gap-2 @max-3xl:p-0">
+              <span class="text-muted-foreground @3xl:hidden">{{ t('targets.tabHid') }}</span>
+              <span class="inline-flex items-center gap-1" :class="hid.missing && 'text-warning'">
+                <TriangleAlert v-if="hid.missing" class="size-3.5 shrink-0" />
+                {{ hid.text }}
+              </span>
             </TableCell>
-            <TableCell class="text-xs">{{ powerLabel(item) }}</TableCell>
-            <TableCell class="text-right" @click.stop>
-              <div class="flex justify-end gap-1">
+            <TableCell class="text-xs whitespace-normal wrap-anywhere @max-3xl:flex @max-3xl:gap-2 @max-3xl:p-0">
+              <span class="text-muted-foreground @3xl:hidden">{{ t('targets.tabPower') }}</span>
+              {{ powerLabel(item) }}
+            </TableCell>
+            <TableCell class="text-right @max-3xl:p-0" @click.stop>
+              <div class="flex justify-end gap-1 @max-3xl:mt-1 @max-3xl:flex-wrap">
                 <Button v-if="item.target.id !== targets.activeId" variant="outline" size="sm"
-                  :disabled="targets.switchingTo !== null" @click="activate(item)">
+                  :disabled="!targetVideoDevice(item) || targets.switchingTo !== null" @click="activate(item)">
                   <ArrowRightLeft class="size-4 mr-1" />
                   {{ t('targets.activate') }}
                 </Button>
                 <Button v-if="item.target.wol.mac" variant="ghost" size="icon-sm"
-                  :title="t('targets.wake')" @click="wake(item)">
-                  <Power class="size-4" />
+                  :aria-label="t('targets.wake')" :title="t('targets.wake')" @click="wake(item)">
+                  <RadioTower class="size-4" />
                 </Button>
                 <Button variant="ghost" size="icon-sm" :title="t('targets.edit')"
                   @click="emit('open', item.target.id)">
                   <Pencil class="size-4" />
                 </Button>
                 <Button variant="ghost" size="icon-sm" :title="t('targets.delete')"
+                  class="hover:bg-destructive/10 hover:text-destructive focus-visible:text-destructive"
                   :disabled="item.target.id === targets.activeId"
                   @click="deleteTarget = item">
                   <Trash2 class="size-4" />

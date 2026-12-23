@@ -102,6 +102,7 @@ import {
 } from '@/components/ui/dialog'
 import {
   ArrowLeft,
+  ArrowRight,
   FolderOpen,
   Puzzle,
   Monitor,
@@ -135,7 +136,6 @@ import {
   PanelLeft,
   GalleryHorizontalEnd,
   MonitorSmartphone,
-  Layers,
 } from 'lucide-vue-next'
 
 const { t, te, locale } = useI18n()
@@ -162,6 +162,11 @@ const otgSupported = computed(() => systemStore.platform?.otg.available === true
 const msdSupported = computed(() => systemStore.platform?.msd.available === true)
 
 const activeSection = ref<SettingsSectionId>('appearance')
+const targetId = computed(() =>
+  activeSection.value.startsWith('target-') ? activeSection.value.slice('target-'.length) : null)
+const selectedTarget = computed(() => targetId.value ? targetsStore.get(targetId.value) : null)
+const navSection = computed(() => targetId.value ? 'targets' : activeSection.value)
+const settingsPage = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const saveError = ref('')
 const SETTINGS_SECTION_IDS = [
@@ -170,7 +175,6 @@ const SETTINGS_SECTION_IDS = [
   'network',
   'video',
   'hid',
-  'mode',
   'targets',
   'atx',
   'environment',
@@ -227,7 +231,7 @@ const navGroups = computed(() => [
     id: 'system',
     title: t('settings.system'),
     items: [
-      { id: 'mode', label: t('settings.mode'), icon: Layers },
+      { id: 'targets', label: t('settings.targets'), icon: MonitorSmartphone },
       { id: 'video', label: t('settings.video'), icon: Monitor },
       { id: 'hid', label: t('settings.hid'), icon: Keyboard },
       { id: 'atx', label: t('settings.atx'), icon: Power },
@@ -235,20 +239,6 @@ const navGroups = computed(() => [
       { id: 'other', label: t('settings.other'), icon: Wrench },
     ],
   },
-  ...(targetsStore.enabled ? [{
-    id: 'computers',
-    title: t('settings.targets'),
-    items: [
-      { id: 'targets', label: t('targets.manage'), icon: MonitorSmartphone },
-      ...(targetsStore.enabled
-        ? targetsStore.items.map(item => ({
-          id: `target-${item.target.id}`,
-          label: item.target.name,
-          icon: Monitor,
-        }))
-        : []),
-    ],
-  }] : []),
   {
     id: 'extensions',
     title: t('settings.extensions'),
@@ -278,7 +268,7 @@ const sectionMeta = computed(() => {
   const fallback = { icon: Info, title: t('settings.title'), description: '' }
   for (const group of navGroups.value) {
     for (const item of group.items) {
-      if (item.id === activeSection.value) {
+      if (item.id === navSection.value) {
         const subtitleKey = `settings.${sectionSubtitleKey(item.id)}`
         return {
           icon: item.icon,
@@ -313,9 +303,8 @@ function isSettingsSectionId(value: string): value is SettingsSectionId {
 function selectSection(id: string) {
   if (!isSettingsSectionId(id)) return
   if (activeSection.value === id) return
-  activeSection.value = id
+  // Wait for navigation guards before unmounting a computer with unsaved edits.
   void router.replace({ query: { ...route.query, tab: id } })
-  void loadSectionData(id)
 }
 
 function normalizeSettingsSection(value: unknown): SettingsSectionId | null {
@@ -323,14 +312,13 @@ function normalizeSettingsSection(value: unknown): SettingsSectionId | null {
   if (value === 'access-control') return 'account'
   if (value === 'redfish') return 'third-party-access'
   if (value === 'msd') return 'hid'
+  if (value === 'mode') return 'targets'
   return isSettingsSectionId(value) ? value : null
 }
 
 function ensureVisibleSection() {
-  if ((activeSection.value === 'targets' || activeSection.value.startsWith('target-'))
-      && targetsStore.loaded
-      && !navGroups.value.some(group => group.items.some(item => item.id === activeSection.value))) {
-    selectSection('mode')
+  if (targetId.value && targetsStore.loaded && (!targetsStore.enabled || !selectedTarget.value)) {
+    selectSection('targets')
     return
   }
   if (pluginStore.loaded
@@ -359,7 +347,6 @@ async function loadSectionData(section: SettingsSectionId) {
       return
     case 'environment':
       return
-    case 'mode':
     case 'targets':
       return
     case 'other':
@@ -1456,19 +1443,37 @@ watch(
   (tab) => {
     const section = normalizeSettingsSection(tab)
     if (section && activeSection.value !== section) {
-      selectSection(section)
+      activeSection.value = section
+      void loadSectionData(section)
     }
   },
 )
 
-watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSection)
+watch([
+  () => pluginStore.loaded,
+  pluginSections,
+  activeSection,
+  () => targetsStore.loaded,
+  () => targetsStore.enabled,
+  selectedTarget,
+], ensureVisibleSection)
+
+watch(navSection, (section, _, onCleanup) => {
+  if (section !== 'targets') return
+  onCleanup(targetsStore.listen())
+  void targetsStore.load().catch(() => {})
+})
+
+watch(targetId, () => {
+  settingsPage.value?.parentElement?.scrollTo({ top: 0 })
+}, { flush: 'post' })
 </script>
 
 <template>
   <AppLayout>
     <SidebarProvider
       class="settings-layout h-full min-h-0 overflow-hidden"
-      :style="{ '--sidebar-width': '14rem' }"
+      :style="{ '--sidebar-width': locale === 'en-US' ? '16rem' : '14rem' }"
     >
       <Sidebar
         class="top-10 h-[calc(100dvh-2.5rem)] sm:top-14 sm:h-[calc(100dvh-3.5rem)]"
@@ -1483,7 +1488,7 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
             <SidebarMenu>
               <SidebarMenuItem v-for="item in group.items" :key="item.id">
                 <SidebarMenuButton
-                  :is-active="activeSection === item.id"
+                  :is-active="navSection === item.id"
                   :tooltip="item.label"
                   class="h-8 px-3 text-foreground data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=true]:shadow-sm data-[active=true]:hover:bg-primary data-[active=true]:hover:text-primary-foreground"
                   @click="selectSection(item.id)"
@@ -1538,9 +1543,10 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
             <h1 class="text-sm sm:text-base font-semibold truncate">{{ sectionMeta.title }}</h1>
           </div>
         </div>
-        <div class="settings-page" :data-section="activeSection">
+        <div ref="settingsPage" class="settings-page" :data-section="navSection">
           <!-- Section Header -->
-          <header class="settings-section-heading">
+          <header v-if="!selectedTarget" class="settings-section-heading"
+            :class="{ 'hidden md:block': activeSection === 'targets' }">
             <div class="flex items-center gap-2.5">
               <component :is="sectionMeta.icon" class="size-5 text-muted-foreground" />
               <h1 class="text-xl font-semibold tracking-tight">{{ sectionMeta.title }}</h1>
@@ -1689,7 +1695,13 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
           <div v-show="activeSection === 'hid'" class="space-y-4">
             <Alert v-if="targetsStore.enabled">
               <MonitorSmartphone class="size-4" />
-              <AlertDescription>{{ t('targets.perComputerHid') }}</AlertDescription>
+              <AlertDescription class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <span class="basis-80 grow">{{ t('targets.perComputerHid') }}</span>
+                <button class="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                  @click="selectSection('targets')">
+                  {{ t('targets.openManagement') }}<ArrowRight class="size-4" />
+                </button>
+              </AlertDescription>
             </Alert>
             <HidDeviceSettings
               v-if="activeSection === 'hid' && !targetsStore.enabled"
@@ -2130,23 +2142,13 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <DeviceDiagnosticsSettings :active="activeSection === 'environment'" :hid-backend="config.hid_backend" />
 
-          <div v-show="activeSection === 'mode'" class="space-y-4">
-            <TargetModeControl @enabled="() => selectSection('targets')" />
-          </div>
-
-          <div v-show="activeSection === 'targets'" class="space-y-4">
-            <TargetSettings
-              :active="activeSection === 'targets'"
-              @open="(id: string) => selectSection(`target-${id}`)"
-            />
-          </div>
-
-          <div v-if="activeSection.startsWith('target-')" class="space-y-4">
-            <TargetComputerSettings
-              :key="activeSection"
-              :target-id="activeSection.slice('target-'.length)"
-              :active="true"
-            />
+          <div v-if="navSection === 'targets'" class="space-y-4">
+            <TargetComputerSettings v-if="selectedTarget"
+              :key="selectedTarget.target.id" :target-id="selectedTarget.target.id" @back="selectSection('targets')" />
+            <template v-else>
+              <TargetModeControl />
+              <TargetSettings v-if="targetsStore.enabled" @open="(id) => selectSection(`target-${id}`)" />
+            </template>
           </div>
 
           <div v-show="activeSection === 'other'" class="space-y-4">
@@ -2544,7 +2546,13 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
           <div v-show="activeSection === 'atx'" class="space-y-4">
             <Alert v-if="targetsStore.enabled">
               <MonitorSmartphone class="size-4" />
-              <AlertDescription>{{ t('targets.perComputerAtx') }}</AlertDescription>
+              <AlertDescription class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <span class="basis-80 grow">{{ t('targets.perComputerAtx') }}</span>
+                <button class="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                  @click="selectSection('targets')">
+                  {{ t('targets.openManagement') }}<ArrowRight class="size-4" />
+                </button>
+              </AlertDescription>
             </Alert>
             <Card v-if="!targetsStore.enabled">
               <CardHeader class="settings-card-heading"

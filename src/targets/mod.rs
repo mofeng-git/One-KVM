@@ -55,14 +55,14 @@ pub struct SwitchOutcome {
     pub warnings: Vec<String>,
 }
 
-/// Use strict device recovery whenever several targets share the controller,
-/// so a recovering capture or audio device never attaches to another target's.
+/// Managed video must stay on the bound card. Audio uses strict recovery
+/// once several computers share the controller.
 pub fn apply_recovery_policy(config: &AppConfig) {
-    let strict = config
+    let count = config
         .targets
         .as_ref()
-        .is_some_and(|targets| targets.is_multi());
-    crate::utils::recovery::set_strict_device_recovery(strict);
+        .map_or(0, |targets| targets.items.len());
+    crate::utils::recovery::set_managed_target_count(count);
 }
 
 /// Startup hook: re-resolve the active target's devices into the live config

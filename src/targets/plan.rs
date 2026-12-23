@@ -197,7 +197,7 @@ fn device_key(roots: &DeviceRoots, path: &str) -> String {
 
 fn claims(target: &TargetConfig, roots: &DeviceRoots) -> Vec<Claim> {
     let mut claims = Vec::new();
-    if let Some(device) = target.video.device.as_deref().filter(|d| !d.is_empty()) {
+    if let Some(device) = target.video.explicit_device() {
         claims.push(Claim::Video(device_key(roots, device)));
     }
     let hid = &target.hid;
@@ -280,19 +280,18 @@ pub struct TargetChanges {
 
 impl TargetChanges {
     /// Apply to `target`, storing stable device paths where they exist.
-    fn apply_to(self, target: &mut TargetConfig, roots: &DeviceRoots) {
-        if let Some(name) = self.name {
-            target.name = name.trim().to_string();
-        }
+    fn apply_to(self, target: &mut TargetConfig, roots: &DeviceRoots) -> Result<()> {
         if let Some(mut video) = self.video {
-            if let Some(stable) = video
-                .device
-                .as_deref()
-                .and_then(|device| roots.stable_video_path(device))
-            {
+            let device = video.explicit_device().ok_or_else(|| {
+                AppError::BadRequest("Select a capture device for this computer".into())
+            })?;
+            if let Some(stable) = roots.stable_video_path(device) {
                 video.device = Some(stable);
             }
             target.video = video;
+        }
+        if let Some(name) = self.name {
+            target.name = name.trim().to_string();
         }
         if let Some(mut hid) = self.hid {
             if let Some(stable) = roots.stable_serial_path(&hid.ch9329_port) {
@@ -317,6 +316,7 @@ impl TargetChanges {
             }
             target.atx = atx;
         }
+        Ok(())
     }
 }
 
@@ -354,7 +354,7 @@ pub fn add_target(
         ..Default::default()
     };
     let changed_bluetooth = changes.hid.is_some();
-    changes.apply_to(&mut target, roots);
+    changes.apply_to(&mut target, roots)?;
     if !changed_bluetooth {
         // Each target appears as its own Bluetooth device to its host.
         target.hid.bluetooth.name = bluetooth_name(&target.name);
@@ -412,7 +412,7 @@ pub fn update_target(
         .and_then(|targets| targets.get_mut(id))
         .ok_or_else(|| AppError::NotFound(format!("Target {id} not found")))?;
     let before = LiveDevices::of(target);
-    changes.apply_to(target, roots);
+    changes.apply_to(target, roots)?;
     validate_target(target)?;
     let updated = target.clone();
     if let Some(targets) = config.targets.as_ref() {
@@ -470,36 +470,58 @@ pub fn plan_activation(
         .get(id)
         .ok_or_else(|| AppError::NotFound(format!("Target {id} not found")))?;
 
+    if target.video.explicit_device().is_none() {
+        return Err(AppError::Conflict(format!(
+            "No capture device configured for target '{}'",
+            target.name
+        )));
+    }
+
+    resolve_activation(current, target, roots, force)
+}
+
+/// Boot can restore the other devices of an unconfigured target without
+/// borrowing a capture device from a different computer.
+fn resolve_activation(
+    current: &AppConfig,
+    target: &TargetConfig,
+    roots: &DeviceRoots,
+    force: bool,
+) -> Result<Activation> {
     let mut config = current.clone();
     let mut warnings = Vec::new();
 
     // Store the outgoing target's live settings before replacing them. When
     // re-activating the active target, its stored record is the source of truth.
-    if targets.active_id.as_deref() != Some(id) {
+    if current
+        .targets
+        .as_ref()
+        .and_then(|targets| targets.active_id.as_ref())
+        != Some(&target.id)
+    {
         sync_active_from_live(&mut config, roots);
     }
 
     // Video
-    let video_node = target
-        .video
-        .device
-        .as_deref()
-        .and_then(|device| roots.kernel_path(device));
-    match (&video_node, target.video.device.as_deref()) {
-        (Some(node), _) => {
-            config.video = target.video.clone();
-            config.video.device = Some(node.to_string_lossy().into_owned());
-        }
-        (None, Some(device)) if !force => {
+    config.video = target.video.clone();
+    let device = target.video.explicit_device();
+    let video_node = device.and_then(|path| roots.kernel_path(path));
+    match (&video_node, device) {
+        (Some(node), _) => config.video.device = Some(node.to_string_lossy().into_owned()),
+        (None, Some(path)) if !force => {
             return Err(AppError::Conflict(format!(
-                "Capture device for target '{}' not found: {device}",
+                "Capture device for target '{}' not found: {path}",
                 target.name
             )));
         }
-        (None, _) => {
-            config.video = target.video.clone();
+        (None, Some(_)) => warnings.push(format!(
+            "Capture device for target '{}' not found",
+            target.name
+        )),
+        (None, None) => {
+            config.video.device = None;
             warnings.push(format!(
-                "Capture device for target '{}' not found",
+                "No capture device configured for target '{}'",
                 target.name
             ));
         }
@@ -575,7 +597,7 @@ pub fn plan_activation(
     }
 
     if let Some(targets) = config.targets.as_mut() {
-        targets.active_id = Some(id.to_string());
+        targets.active_id = Some(target.id.clone());
     }
     config.enforce_invariants();
     Ok(Activation { config, warnings })
@@ -584,14 +606,10 @@ pub fn plan_activation(
 /// Recompute live device names for the active target at startup, when kernel
 /// device numbering may have changed since the config was saved.
 pub fn reconcile_active(config: &mut AppConfig, roots: &DeviceRoots) -> Vec<String> {
-    let Some(active_id) = config
-        .targets
-        .as_ref()
-        .and_then(|targets| targets.active_id.clone())
-    else {
+    let Some(active) = config.targets.as_ref().and_then(TargetsConfig::active) else {
         return Vec::new();
     };
-    match plan_activation(config, &active_id, roots, true) {
+    match resolve_activation(config, active, roots, true) {
         Ok(activation) => {
             *config = activation.config;
             activation.warnings
@@ -753,6 +771,45 @@ mod tests {
         let a = &activation.config.targets.as_ref().unwrap().items[0];
         assert_eq!((a.video.width, a.video.height), (1024, 768));
         assert_eq!(a.video.device.as_deref(), Some(f.video_alias("1.2").as_str()));
+    }
+
+    #[test]
+    fn unbound_video_cannot_be_saved_or_activated_even_with_force() {
+        let f = fixture();
+        for device in [None, Some("  "), Some("Auto")] {
+            let mut config = two_targets(&f);
+            let video = VideoConfig {
+                device: device.map(str::to_owned),
+                ..Default::default()
+            };
+            let changes = TargetChanges {
+                video: Some(video.clone()),
+                ..Default::default()
+            };
+            let err = update_target(&mut config, &f.roots, "b", changes).unwrap_err();
+            assert!(matches!(err, AppError::BadRequest(_)));
+            let targets = config.targets.as_mut().unwrap();
+            targets.get_mut("b").unwrap().video = video;
+            for force in [false, true] {
+                let err = plan_activation(&config, "b", &f.roots, force).unwrap_err();
+                assert!(matches!(err, AppError::Conflict(_)));
+            }
+        }
+    }
+
+    #[test]
+    fn boot_with_legacy_auto_does_not_reuse_another_computers_video() {
+        let f = fixture();
+        let mut config = two_targets(&f);
+        let targets = config.targets.as_mut().unwrap();
+        targets.active_id = Some("b".into());
+        targets.get_mut("b").unwrap().video.device = Some("auto".into());
+        let warnings = reconcile_active(&mut config, &f.roots);
+        assert!(warnings
+            .iter()
+            .any(|message| message.contains("No capture device")));
+        assert!(config.video.device.is_none());
+        assert_eq!(config.hid.ch9329_port, f.node("ttyUSB1"));
     }
 
     #[test]

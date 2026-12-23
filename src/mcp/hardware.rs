@@ -102,7 +102,7 @@ fn targets_json(config: &crate::config::AppConfig) -> Value {
                 "id": target.id,
                 "name": target.name,
                 "active": targets.active_id.as_deref() == Some(target.id.as_str()),
-                "video_connected": target.video.device.as_deref().is_none_or(present),
+                "video_connected": target.video.explicit_device().is_some_and(present),
                 "hid_backend": target.hid.backend,
                 "hid_connected": !target.hid.backend.uses_ch9329() || present(&target.hid.ch9329_port),
                 "atx": target.atx.enabled,
@@ -456,6 +456,7 @@ mod target_tests {
         let listed = targets_json(&config);
         assert_eq!(listed["multi_target"], true);
         let targets = listed["targets"].as_array().unwrap();
+        assert_eq!(targets[0]["video_connected"], false);
         assert_eq!(targets[0]["hid_connected"], false);
         assert_eq!(targets[0]["active"], false);
         assert_eq!(targets[1]["active"], true);

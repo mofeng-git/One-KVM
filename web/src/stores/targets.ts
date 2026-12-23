@@ -4,6 +4,12 @@ import { targetsApi } from '@/api'
 import type { TargetRequest, TargetView } from '@/types/generated'
 import { useWebSocket } from '@/composables/useWebSocket'
 
+/** Older configurations may store "auto" instead of a capture device path. */
+export function targetVideoDevice(item: TargetView) {
+  const device = item.target.video.device?.trim()
+  return device && device.toLowerCase() !== 'auto' ? device : null
+}
+
 export interface TargetChangedEvent {
   active_id?: string | null
   name?: string | null

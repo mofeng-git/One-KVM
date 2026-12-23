@@ -109,7 +109,7 @@ pub async fn list_targets(State(state): State<Arc<AppState>>) -> Json<TargetsRes
                         .map(|node| node.to_string_lossy().into_owned())
                 };
                 TargetView {
-                    video_node: target.video.device.as_deref().and_then(node),
+                    video_node: target.video.explicit_device().and_then(node),
                     serial_node: node(&target.hid.ch9329_port),
                     atx_node: node(&target.atx.device),
                     target,

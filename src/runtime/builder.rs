@@ -335,7 +335,7 @@ async fn build_streamer(
             .await
         {
             tracing::warn!(
-                "Failed to initialize video with config: {}, will auto-detect",
+                "Failed to initialize the configured capture device: {}",
                 error
             );
         } else {

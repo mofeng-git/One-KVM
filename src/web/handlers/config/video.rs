@@ -2,7 +2,7 @@ use axum::{extract::State, Json};
 use std::sync::Arc;
 
 use crate::config::VideoConfig;
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::runtime::{apply_video_config, try_apply_lock};
 use crate::state::AppState;
 
@@ -42,14 +42,18 @@ pub async fn update_video_config(
 
     let _apply_guard = try_apply_lock(&state.config_apply_locks.video, "video")?;
 
+    let current = state.config.get();
+    let mut new_video_config = current.video.clone();
+    req.apply_to(&mut new_video_config);
+    if current.targets.is_some() && new_video_config.explicit_device().is_none() {
+        return Err(AppError::BadRequest(
+            "Select a capture device for this computer".into(),
+        ));
+    }
     state
         .config
-        .update(|config| {
-            req.apply_to(&mut config.video);
-        })
+        .update(|config| config.video = new_video_config.clone())
         .await?;
-
-    let new_video_config = state.config.get().video.clone();
 
     apply_video_config(&state, &new_video_config).await?;
     crate::targets::sync_active_target(&state.config).await;

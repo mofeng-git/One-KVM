@@ -2,8 +2,8 @@
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Loader2, Monitor, Power } from 'lucide-vue-next'
-import { useTargetsStore } from '@/stores/targets'
+import { Loader2, Monitor, RadioTower } from 'lucide-vue-next'
+import { targetVideoDevice, useTargetsStore } from '@/stores/targets'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
@@ -62,14 +62,16 @@ async function wakeActive() {
       <SelectValue class="truncate" />
     </SelectTrigger>
     <SelectContent>
-      <SelectItem v-for="item in targets.items" :key="item.target.id" :value="item.target.id">
+      <SelectItem v-for="item in targets.items" :key="item.target.id" :value="item.target.id"
+        :disabled="!targetVideoDevice(item)">
         {{ item.target.name }}
+        <span v-if="!targetVideoDevice(item)" class="text-muted-foreground">({{ t('targets.videoUnset') }})</span>
       </SelectItem>
     </SelectContent>
   </Select>
   <Button v-if="targets.active?.target.wol.mac" variant="ghost" size="icon-sm"
-    :title="t('targets.wake')" @click="wakeActive">
-    <Power class="size-4" />
+    :aria-label="t('targets.wake')" :title="t('targets.wake')" @click="wakeActive">
+    <RadioTower class="size-4" />
   </Button>
 </div>
 </template>

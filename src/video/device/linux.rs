@@ -1048,7 +1048,7 @@ pub fn select_recovery_device(
     devices: &[VideoDeviceInfo],
     hint: &VideoDeviceRecoveryHint,
 ) -> Option<VideoDeviceInfo> {
-    if crate::utils::recovery::strict_device_recovery() {
+    if crate::utils::recovery::requires_bound_video() {
         select_exact_recovery_device(devices, hint)
     } else {
         select_similar_recovery_device(devices, hint)

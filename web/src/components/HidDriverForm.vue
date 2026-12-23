@@ -11,7 +11,15 @@ import { request } from '@/api/request'
 import type { BluetoothAdapter } from '@/types/bluetooth'
 import { selectDevice, validName, usesCh9329, supportsOtgFunctions, type HidSelection, type Driver } from '@/lib/hidGuide'
 import HidWiringDiagram from './HidWiringDiagram.vue'
-const props = withDefaults(defineProps<{ modelValue: HidSelection; platform: PlatformCapabilities | null; locked?: boolean; deviceOnly?: boolean; idPrefix?: string }>(), { idPrefix: 'hid' })
+const props = withDefaults(defineProps<{
+  modelValue: HidSelection
+  platform: PlatformCapabilities | null
+  locked?: boolean
+  deviceOnly?: boolean
+  idPrefix?: string
+  horizontal?: boolean
+  autoSelect?: boolean
+}>(), { idPrefix: 'hid', autoSelect: true })
 const emit = defineEmits<{ 'update:modelValue': [HidSelection]; valid: [boolean] }>()
 const { t } = useI18n()
 const EMPTY_SELECT_VALUE = '__one-kvm-empty-select-value__'
@@ -65,6 +73,7 @@ async function refresh() {
     }
     if (own !== generation) return
     options.value = next
+    if (!props.autoSelect) return
     const draft = { ...props.modelValue, bluetooth: { ...props.modelValue.bluetooth } }
     for (const field of fields.value) assign(draft, field, selectDevice(selected(field), next[field].map(d => d.value)))
     if (JSON.stringify(draft) !== JSON.stringify(props.modelValue)) emit('update:modelValue', draft)
@@ -81,11 +90,11 @@ onUnmounted(() => generation++)
 defineExpose({ refresh, loading })
 </script>
 <template>
-  <fieldset :disabled="loading || locked" class="space-y-4 min-w-0">
-    <div v-if="!deviceOnly" class="space-y-1 text-sm">
-      <div class="flex min-h-8 items-center justify-between gap-2">
-        <label :for="`${idPrefix}-driver`">{{ t('hidGuide.driver') }}</label>
-        <div class="flex items-center gap-1">
+  <fieldset :disabled="loading || locked" class="space-y-4 min-w-0" :class="{ '@container/hid': horizontal }">
+    <div v-if="!deviceOnly" class="space-y-1 text-sm" :class="{ 'settings-field hid-driver-row': horizontal }">
+      <div class="flex min-h-8 items-center justify-between gap-2" :class="{ 'md:@xl/hid:contents': horizontal }">
+        <label data-slot="label" :for="`${idPrefix}-driver`">{{ t('hidGuide.driver') }}</label>
+        <div class="flex items-center gap-1" :class="{ 'md:@xl/hid:col-start-3 md:@xl/hid:row-start-1': horizontal }">
           <HoverCard v-if="modelValue.backend !== 'none'" :open-delay="150" :close-delay="100">
             <HoverCardTrigger as-child>
               <Button type="button" variant="ghost" size="sm" class="h-8 gap-1.5 px-2 text-muted-foreground" :aria-label="t('hidGuide.wiringHelp')">
@@ -129,9 +138,12 @@ defineExpose({ refresh, loading })
     <p v-if="modelValue.backend === 'none'" class="text-sm text-muted-foreground">{{ t('hidGuide.disabledHelp') }}</p>
     <p v-if="!deviceOnly && modelValue.backend === 'ch9329_otg'" class="text-sm text-muted-foreground">{{ t('hidGuide.compositeHelp') }}</p>
     <div v-for="field in fields" :key="field" class="grid min-w-0 gap-4"
-      :class="{ 'grid-cols-[minmax(0,1fr)_7rem]': field === 'serial' }">
-      <div class="min-w-0 space-y-1 text-sm">
-        <label :for="`${idPrefix}-device-${field}`">{{ fieldLabel(field) }}</label>
+      :class="{
+        'grid-cols-[minmax(0,1fr)_7rem]': !horizontal && field === 'serial',
+        '@sm/hid:grid-cols-[minmax(0,1fr)_7rem] md:@xl/hid:grid-cols-[minmax(0,1fr)_auto]': horizontal && field === 'serial',
+      }">
+      <div class="min-w-0 space-y-1 text-sm" :class="{ 'settings-field hid-device-row': horizontal }">
+        <label data-slot="label" :for="`${idPrefix}-device-${field}`">{{ fieldLabel(field) }}</label>
         <Select :model-value="selected(field) || EMPTY_SELECT_VALUE" :disabled="loading || locked"
           @update:model-value="value => device(field, value === EMPTY_SELECT_VALUE ? '' : String(value))">
           <SelectTrigger :id="`${idPrefix}-device-${field}`" class="w-full">
@@ -143,11 +155,12 @@ defineExpose({ refresh, loading })
             <SelectItem v-for="option in options[field]" :key="option.value" :value="option.value">{{ option.label }}</SelectItem>
           </SelectContent>
         </Select>
-        <p v-if="!loading && selected(field) && !options[field].some(d => d.value === selected(field))" class="text-warning">{{ t('hidGuide.missingDevice', { device: selected(field) }) }}</p>
-        <p v-if="!loading && !options[field].length" class="text-destructive">{{ fieldLabel(field) }}: {{ t('hidGuide.noDevices') }}</p>
+        <p v-if="!loading && !error && selected(field) && !options[field].some(d => d.value === selected(field))" class="text-warning">{{ t('hidGuide.missingDevice', { device: selected(field) }) }}</p>
+        <p v-else-if="!loading && !error && !options[field].length" class="text-destructive">{{ fieldLabel(field) }}: {{ t('hidGuide.noDevices') }}</p>
       </div>
-      <div v-if="field === 'serial'" class="min-w-0 space-y-1 text-sm">
-        <label :for="`${idPrefix}-baudrate`">{{ t('actionbar.baudrate') }}</label>
+      <div v-if="field === 'serial'" class="min-w-0 space-y-1 text-sm"
+        :class="{ 'hid-baudrate-row': horizontal }">
+        <label data-slot="label" :for="`${idPrefix}-baudrate`">{{ t('actionbar.baudrate') }}</label>
         <Select
           :model-value="String(modelValue.ch9329_baudrate)"
           :disabled="loading || locked"
@@ -164,8 +177,8 @@ defineExpose({ refresh, loading })
         </Select>
       </div>
     </div>
-    <label v-if="modelValue.backend === 'bluetooth'" :for="`${idPrefix}-bluetooth-name`" class="block space-y-1 text-sm">
-      <span>{{ t('bluetoothHid.name') }}</span>
+    <label v-if="modelValue.backend === 'bluetooth'" :for="`${idPrefix}-bluetooth-name`" class="block space-y-1 text-sm" :class="{ 'settings-field': horizontal }">
+      <span data-slot="label">{{ t('bluetoothHid.name') }}</span>
       <Input :id="`${idPrefix}-bluetooth-name`" :disabled="loading || locked" :model-value="modelValue.bluetooth.name" @update:model-value="emit('update:modelValue', { ...modelValue, bluetooth: { ...modelValue.bluetooth, name: String($event) } })" />
       <span v-if="!validName(modelValue.bluetooth.name)" class="text-destructive text-xs">{{ t('hidGuide.nameInvalid') }}</span>
     </label>
