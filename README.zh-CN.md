@@ -77,7 +77,7 @@ One-KVM 已上架飞牛 **应用市场**，在 NAS 上直接搜索安装即可�
 
 ## 许可证
 
-One-KVM 在 LGPL-3.0 许可下发布。
+One-KVM 在 [AGPL-3.0-only](LICENSE) 许可下发布。
 
 ## 使用规范
 

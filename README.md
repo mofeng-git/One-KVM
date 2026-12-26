@@ -77,7 +77,7 @@ Open `http://<device-ip>:8080` in a browser (port 8420 after installing on fnOS)
 
 ## License
 
-One-KVM is released under the LGPL-3.0 license.
+One-KVM is released under the [AGPL-3.0-only](LICENSE) license.
 
 ## Usage policy
 
