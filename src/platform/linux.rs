@@ -17,7 +17,6 @@ pub fn capabilities() -> PlatformCapabilities {
         otg: FeatureCapability::available(["configfs"]),
         audio: FeatureCapability::available(["alsa"]),
         diagnostics: FeatureCapability::available(["linux"]),
-        extensions: FeatureCapability::available(["linux"]),
         service_installation: FeatureCapability::available(["systemd"]),
     }
 }

@@ -22,7 +22,6 @@ import ConsoleLayoutPreview from '@/components/ConsoleLayoutPreview.vue'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { toast } from 'vue-sonner'
 import { useSystemStore } from '@/stores/system'
 import { useConfigStore } from '@/stores/config'
 import { useTargetsStore } from '@/stores/targets'
@@ -32,15 +31,12 @@ import {
   uacApi,
   hidApi,
   atxConfigApi,
-  extensionsApi,
   redfishConfigApi,
   systemApi,
   type WebConfig,
   type DeviceList,
 } from '@/api'
 import type {
-  ExtensionsStatus,
-  ExtensionStatus,
   AtxDriverType,
   ActiveLevel,
   AtxDevices,
@@ -118,8 +114,6 @@ import {
   User,
   RefreshCw,
   Terminal,
-  Play,
-  Square,
   ChevronRight,
   Plus,
   Trash2,
@@ -258,9 +252,8 @@ const navGroups = computed(() => [
 ].map(group => ({ ...group, items: group.items.filter(item => {
   if (pluginSections.value.has(item.id)) return true
   if (item.id === 'mcp') return hasFeature('mcp')
-  if (item.id === 'ext-ttyd') return hasFeature('terminal')
   if (item.id === 'third-party-access') return hasFeature('redfish')
-  if (item.id === 'ext-remote-access') return false
+  if (item.id === 'ext-ttyd' || item.id === 'ext-remote-access') return false
   return true
 }) })).filter(group => group.items.length > 0))
 
@@ -351,9 +344,6 @@ async function loadSectionData(section: SettingsSectionId) {
       return
     case 'other':
       return
-    case 'ext-ttyd':
-      await loadExtensions()
-      return
     case 'third-party-access':
       await Promise.all([
         loadWebServerConfig(),
@@ -367,20 +357,11 @@ async function loadSectionData(section: SettingsSectionId) {
   }
 }
 
-const extensions = ref<ExtensionsStatus | null>(null)
-const extensionsLoading = ref(false)
-const extensionLogs = ref<Record<string, string[]>>({
-  ttyd: [],
-})
-const showLogs = ref<Record<string, boolean>>({
-  ttyd: false,
-})
-
 const showTerminalDialog = ref(false)
-
-const extConfig = ref({
-  ttyd: { enabled: false, shell: '/bin/bash' },
-})
+const terminalRunning = computed(() => pluginStore.installed.some(
+  plugin => plugin.manifest.id === 'ttyd' && plugin.runtime.phase === 'running' && !plugin.runtime.error,
+))
+watch(terminalRunning, running => { if (!running) showTerminalDialog.value = false })
 
 const { copy: clipboardCopy } = useClipboard()
 const webServerConfig = ref<WebConfig>({
@@ -970,89 +951,6 @@ async function loadHidDeviceOptions() {
   await Promise.all([loadDeviceConfig(), loadOtgNetworkInterfaces()])
 }
 
-async function loadExtensions(only?: ExtensionConfigId) {
-  extensionsLoading.value = true
-  try {
-    extensions.value = await extensionsApi.getAll()
-    if (extensions.value) {
-      const ttyd = extensions.value.ttyd.config
-      if (!only || only === 'ttyd')
-        extConfig.value.ttyd = {
-          enabled: ttyd.enabled,
-          shell: ttyd.shell,
-        }
-    }
-  } catch {
-  } finally {
-    extensionsLoading.value = false
-  }
-}
-
-type ExtensionConfigId = 'ttyd'
-
-const extensionBusy = ref<Record<ExtensionConfigId, boolean>>({
-  ttyd: false,
-})
-async function startExtension(id: ExtensionConfigId) {
-  if (extensionBusy.value[id]) return
-
-  extensionBusy.value[id] = true
-  try {
-    await persistExtensionConfig()
-    await extensionsApi.start(id)
-    await loadExtensions(id)
-  } catch {
-  } finally {
-    extensionBusy.value[id] = false
-  }
-}
-
-async function stopExtension(id: ExtensionConfigId) {
-  if (extensionBusy.value[id]) return
-  extensionBusy.value[id] = true
-  try {
-    await extensionsApi.stop(id)
-    await loadExtensions(id)
-  } catch {
-  } finally {
-    extensionBusy.value[id] = false
-  }
-}
-
-async function refreshExtensionLogs(id: ExtensionConfigId) {
-  try {
-    const result = await extensionsApi.logs(id, 100)
-    extensionLogs.value[id] = result.logs
-  } catch {}
-}
-
-async function persistExtensionConfig() {
-  await extensionsApi.updateTtyd(extConfig.value.ttyd)
-}
-
-async function saveExtensionConfig(id: ExtensionConfigId) {
-  if (extensionBusy.value[id]) return
-  loading.value = true
-  extensionBusy.value[id] = true
-  try {
-    await persistExtensionConfig()
-    await loadExtensions(id)
-    toast.success(t('settingsUi.saveDone'))
-  } catch {
-  } finally {
-    extensionBusy.value[id] = false
-    loading.value = false
-  }
-}
-
-function isExtRunning(status: ExtensionStatus | undefined): boolean {
-  return status?.state === 'running'
-}
-
-function openTerminal() {
-  showTerminalDialog.value = true
-}
-
 async function loadAtxConfig() {
   try {
     const config = await configStore.refreshAtx()
@@ -1558,6 +1456,9 @@ watch(targetId, () => {
 
           <div v-if="activePlugins.length" class="settings-section-services">
             <PluginCard v-for="plugin in activePlugins" :key="plugin.manifest.id" :plugin="plugin" />
+            <Button v-if="activeSection === 'ext-ttyd' && terminalRunning" size="sm" @click="showTerminalDialog = true">
+              <Terminal class="size-4 mr-1" />{{ t('extensions.ttyd.open') }}
+            </Button>
           </div>
 
           <!-- Appearance Section -->
@@ -2627,138 +2528,6 @@ watch(targetId, () => {
                     :placeholder="t('settings.atxWolInterfacePlaceholder')"
                   />
                 </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <!-- ttyd Section -->
-          <div v-show="activeSection === 'ext-ttyd'" class="space-y-4">
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.ttyd.desc')">{{
-                  t('extensions.ttyd.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-service-actions" v-if="extensions?.ttyd?.available">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.ttyd.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        isExtRunning(extensions?.ttyd?.status) ||
-                        extensionBusy.ttyd
-                      "
-                      size="sm"
-                      @click="startExtension('ttyd')"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.ttyd.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !isExtRunning(extensions?.ttyd?.status) ||
-                        extensionBusy.ttyd
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopExtension('ttyd')"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action" v-if="extensions?.ttyd?.available">
-                    <Button
-                      :disabled="
-                        loading || isExtRunning(extensions?.ttyd?.status) || extensionBusy.ttyd
-                      "
-                      @click="saveExtensionConfig('ttyd')"
-                    >
-                      <Loader2 v-if="extensionBusy.ttyd" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div
-                  v-if="!extensions?.ttyd?.available"
-                  class="text-sm text-muted-foreground bg-muted p-3 rounded-md"
-                >
-                  {{
-                    t('extensions.binaryNotFound', {
-                      path: isWindows ? 'ttyd.win32.exe' : '/usr/bin/ttyd',
-                    })
-                  }}
-                </div>
-                <template v-else>
-                  <!-- Status and controls -->
-                  <div v-if="isExtRunning(extensions?.ttyd?.status)" class="settings-inline-actions">
-                    <Button
-                      v-if="isExtRunning(extensions?.ttyd?.status)"
-                      size="sm"
-                      variant="default"
-                      @click="openTerminal"
-                    >
-                      <Terminal class="size-4 mr-1" />
-                      {{ t('extensions.ttyd.open') }}
-                    </Button>
-                  </div>
-                  <!-- Config -->
-                  <div class="settings-field-list grid gap-4">
-                    <div class="settings-toggle flex items-center justify-between">
-                      <Label>{{ t('extensions.autoStart') }}</Label>
-                      <Switch
-                        v-model="extConfig.ttyd.enabled"
-                        :disabled="isExtRunning(extensions?.ttyd?.status)"
-                      />
-                    </div>
-                    <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                      <Label class="sm:text-right">{{ t('extensions.ttyd.shell') }}</Label>
-                      <Input
-                        v-model="extConfig.ttyd.shell"
-                        class="sm:col-span-3"
-                        :placeholder="isWindows ? 'cmd' : '/bin/bash'"
-                        :disabled="isExtRunning(extensions?.ttyd?.status)"
-                      />
-                    </div>
-                  </div>
-                  <!-- Logs -->
-                  <div class="space-y-2">
-                    <Collapsible
-                      v-model:open="showLogs.ttyd"
-                      @update:open="(open) => open && refreshExtensionLogs('ttyd')"
-                    >
-                      <CollapsibleTrigger as-child
-                        ><Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          class="gap-2 text-muted-foreground"
-                          ><ChevronRight
-                            :class="[
-                              'size-4 transition-transform',
-                              showLogs.ttyd ? 'rotate-90' : '',
-                            ]"
-                          />{{ t('extensions.viewLogs') }}</Button
-                        ></CollapsibleTrigger
-                      >
-                      <CollapsibleContent class="space-y-2 pt-2">
-                        <pre
-                          class="p-3 bg-muted rounded-md text-xs max-h-48 overflow-auto font-mono"
-                          >{{
-                            (extensionLogs.ttyd || []).join('\n') || t('extensions.noLogs')
-                          }}</pre
-                        >
-                        <Button variant="ghost" size="sm" @click="refreshExtensionLogs('ttyd')">
-                          <RefreshCw class="size-3 mr-1" />
-                          {{ t('common.refresh') }}
-                        </Button>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </div>
-                </template>
               </CardContent>
             </Card>
           </div>

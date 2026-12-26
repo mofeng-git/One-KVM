@@ -58,6 +58,18 @@ pub(super) fn validate(manifest: &Manifest) -> Result<()> {
             .iter()
             .any(|field| field.key == condition.key)
     };
+    if manifest.id == "ttyd"
+        && (!cfg!(feature = "terminal")
+            || manifest.default_enabled
+            || !manifest.capabilities.is_empty()
+            || manifest.menu.id() != "ext-ttyd"
+            || !manifest
+                .config_schema
+                .iter()
+                .any(|field| field.key == "shell" && field.default.is_string()))
+    {
+        return Err(AppError::BadRequest("Unsupported terminal plugin".into()));
+    }
     if manifest.abi != ABI {
         return Err(AppError::BadRequest("Unsupported plugin ABI".into()));
     }

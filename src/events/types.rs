@@ -80,12 +80,6 @@ pub struct AudioDeviceInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TtydDeviceInfo {
-    pub available: bool,
-    pub running: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientStats {
     pub id: String,
     pub fps: u32,
@@ -216,7 +210,6 @@ pub enum SystemEvent {
         msd: Option<MsdDeviceInfo>,
         atx: Option<AtxDeviceInfo>,
         audio: Option<AudioDeviceInfo>,
-        ttyd: TtydDeviceInfo,
     },
 
     /// Switching the active target computer has started.
@@ -427,10 +420,6 @@ mod tests {
                 msd: None,
                 atx: None,
                 audio: None,
-                ttyd: TtydDeviceInfo {
-                    available: false,
-                    running: false,
-                },
             },
             SystemEvent::TargetSwitching {
                 from_id: None,

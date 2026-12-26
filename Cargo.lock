@@ -3199,6 +3199,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "one-kvm-plugin-ttyd"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "one-kvm-plugin-sdk",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "one-kvm-plugin-vnc"
 version = "0.3.0"
 dependencies = [

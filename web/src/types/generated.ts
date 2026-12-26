@@ -207,15 +207,6 @@ export interface McpConfig {
 	requests_per_second: number;
 }
 
-export interface TtydConfig {
-	enabled: boolean;
-	shell: string;
-}
-
-export interface ExtensionsConfig {
-	ttyd: TtydConfig;
-}
-
 export interface RedfishConfig {
 	enabled: boolean;
 }
@@ -337,7 +328,6 @@ export interface AppConfig {
 	stream: StreamConfig;
 	web: WebConfig;
 	mcp: McpConfig;
-	extensions: ExtensionsConfig;
 	redfish: RedfishConfig;
 	watchdog: WatchdogConfig;
 	uac: UacConfig;
@@ -409,37 +399,6 @@ export interface Ch9329DescriptorState {
 	product_enabled: boolean;
 	serial_enabled: boolean;
 	config_mode_available: boolean;
-}
-
-export type ExtensionStatus = 
-	| { state: "unavailable", data?: undefined }
-	| { state: "stopped", data?: undefined }
-	| { state: "running", data: {
-	pid: number;
-}};
-
-export interface ExtensionInfo {
-	available: boolean;
-	status: ExtensionStatus;
-}
-
-export enum ExtensionId {
-	Ttyd = "ttyd",
-}
-
-export interface ExtensionLogs {
-	id: ExtensionId;
-	logs: string[];
-}
-
-export interface TtydInfo {
-	available: boolean;
-	status: ExtensionStatus;
-	config: TtydConfig;
-}
-
-export interface ExtensionsStatus {
-	ttyd: TtydInfo;
 }
 
 export interface MouseJigglerConfigUpdate {
@@ -655,11 +614,6 @@ export interface TargetsResponse {
 	active_id?: string;
 	/** Empty in single-target mode. */
 	targets: TargetView[];
-}
-
-export interface TtydConfigUpdate {
-	enabled?: boolean;
-	shell?: string;
 }
 
 export interface VideoConfigUpdate {

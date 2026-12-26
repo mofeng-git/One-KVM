@@ -72,6 +72,9 @@ impl Drop for Worker {
     }
 }
 
+#[cfg(all(test, feature = "terminal"))]
+mod ttyd;
+
 pub struct PluginManager {
     root: PathBuf,
     plugins: Mutex<BTreeMap<String, Installed>>,
@@ -121,6 +124,10 @@ impl PluginManager {
             if !dir.file_type().await?.is_dir() {
                 continue;
             }
+            // A migrated shell preference can precede installation of the package.
+            if id == "ttyd" && !fs::try_exists(dir.path().join("active.json")).await? {
+                continue;
+            }
             match load_plugin(&dir.path(), id).await {
                 Ok(mut plugin) => {
                     self.start_worker(&mut plugin).await;
@@ -158,6 +165,26 @@ impl PluginManager {
         if let Some((_, task)) = self.server.lock().await.take() {
             task.abort();
         }
+    }
+
+    pub(crate) async fn is_running(&self, id: &str) -> bool {
+        let plugins = self.plugins.lock().await;
+        let Some(plugin) = plugins.get(id) else {
+            return false;
+        };
+        let runtime = plugin.runtime.read().await;
+        runtime.phase == "running" && runtime.status.error.is_none()
+    }
+
+    #[cfg(feature = "terminal")]
+    pub(crate) async fn terminal_socket(&self) -> std::io::Result<PathBuf> {
+        if !self.is_running("ttyd").await {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotConnected,
+                "terminal plugin stopped",
+            ));
+        }
+        Ok(self.root.join("ttyd/data/ttyd.sock"))
     }
 
     pub(super) fn root(&self) -> &Path {
@@ -206,10 +233,6 @@ impl PluginManager {
         };
 
         fs::rename(stage.path(), &destination).await?;
-        if let Err(error) = write_json(&active, &generation).await {
-            let _ = fs::remove_dir_all(&destination).await;
-            return Err(error);
-        }
         let id = manifest.id.clone();
         let enabled = plugins
             .get(&id)
@@ -224,11 +247,29 @@ impl PluginManager {
             logs: Arc::default(),
             worker: None,
         };
-        if let Some(mut old) = plugins.remove(&id) {
-            stop_worker(&mut old).await;
+        let mut old = plugins.remove(&id);
+        if let Some(previous) = &mut old {
+            stop_worker(previous).await;
+        }
+        // Keep the previous on-disk pointer valid until a live replacement is healthy.
+        self.start_worker(&mut plugin).await;
+        let activation = async {
+            if plugin.enabled && old.is_some() {
+                wait_until_running(&plugin).await?;
+            }
+            write_json(&active, &generation).await
+        }
+        .await;
+        if let Err(error) = activation {
+            stop_worker(&mut plugin).await;
+            if let Some(mut previous) = old {
+                self.start_worker(&mut previous).await;
+                plugins.insert(id, previous);
+            }
+            let _ = fs::remove_dir_all(&destination).await;
+            return Err(error);
         }
         prune_versions(&versions, generation).await;
-        self.start_worker(&mut plugin).await;
         let result = view(&plugin).await;
         plugins.insert(id, plugin);
         Ok(result)
@@ -538,6 +579,45 @@ async fn inspect(
     .await?
 }
 
+/// Import only the old shell. A new terminal installation starts disabled.
+pub(crate) async fn migrate_terminal_shell(root: &Path, shell: &str) -> Result<()> {
+    if shell.trim().is_empty() {
+        return Ok(());
+    }
+    let dir = root.join("ttyd");
+    let path = dir.join("settings.json");
+    if fs::try_exists(&path).await? {
+        return Ok(());
+    }
+    fs::create_dir_all(&dir).await?;
+    let mut settings = Settings::default();
+    settings.config.insert("shell".into(), shell.into());
+    write_json(&path, &settings).await
+}
+
+async fn wait_until_running(plugin: &Installed) -> Result<()> {
+    // The supervisor allows 30s for registration and 3s for a health probe.
+    tokio::time::timeout(Duration::from_secs(35), async {
+        loop {
+            let runtime = plugin.runtime.read().await;
+            match runtime.phase {
+                "running" if runtime.status.error.is_none() => return Ok(()),
+                "starting" => {}
+                _ => {
+                    return Err(AppError::ServiceUnavailable(format!(
+                        "Plugin upgrade failed: {}",
+                        runtime.status.error.as_deref().unwrap_or("process stopped")
+                    )))
+                }
+            }
+            drop(runtime);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .map_err(|_| AppError::ServiceUnavailable("Plugin upgrade timed out".into()))?
+}
+
 async fn stop_worker(plugin: &mut Installed) {
     if let Some(mut worker) = plugin.worker.take() {
         worker.cancel.cancel();
@@ -710,6 +790,12 @@ impl Supervisor {
         let config = dir.join("runtime-config.json");
         write_json(&config, &launch.config).await?;
         let mut command = Command::new(fs::canonicalize(&launch.binary).await?);
+        #[cfg(windows)]
+        if launch.id == "ttyd" {
+            if let Some(dir) = std::env::current_exe()?.parent() {
+                command.env("ONE_KVM_HOST_DIR", dir);
+            }
+        }
         command
             .current_dir(&data)
             .env("ONE_KVM_IPC", &launch.url)

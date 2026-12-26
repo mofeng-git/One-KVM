@@ -67,7 +67,7 @@ import {
 } from 'lucide-vue-next'
 
 const { t, te } = useI18n()
-usePluginPolling()
+const pluginStore = usePluginPolling()
 const router = useRouter()
 const systemStore = useSystemStore()
 const configStore = useConfigStore()
@@ -248,15 +248,15 @@ const virtualKeyboardConsumerEnabled = computed(() => {
 
 const changePasswordDialogOpen = ref(false)
 
-const ttydStatus = ref<{ available: boolean; running: boolean } | null>(null)
+const terminalPlugin = computed(() => pluginStore.installed.find(plugin => plugin.manifest.id === 'ttyd'))
+const terminalRunning = computed(() => terminalPlugin.value?.runtime.phase === 'running' && !terminalPlugin.value.runtime.error)
 const showTerminalDialog = ref(false)
 const featureVisibility = useFeatureVisibility()
 const { isDark, toggleTheme } = useTheme()
 const { consoleLayout } = useConsoleLayout()
 provideConsoleAppearance(consoleLayout)
-const terminalAvailable = computed(() => ttydStatus.value?.available !== false)
 const showPower = computed(() => featureVisibility.value.power)
-const showTerminal = computed(() => terminalAvailable.value && featureVisibility.value.webTerminal)
+const showTerminal = computed(() => !!terminalPlugin.value && featureVisibility.value.webTerminal)
 const showPasteText = computed(() => featureVisibility.value.pasteText)
 
 const videoStatus = computed<ConnectionStatus>(() => {
@@ -1516,7 +1516,6 @@ function handleDeviceInfo(data: any) {
   const prevAudioStreaming = systemStore.audio?.streaming ?? false
   const prevAudioDevice = systemStore.audio?.device ?? null
   systemStore.updateFromDeviceInfo(data)
-  ttydStatus.value = data.ttyd ?? null
 
   const nextAudioStreaming = systemStore.audio?.streaming ?? false
   const nextAudioDevice = systemStore.audio?.device ?? null
@@ -1919,8 +1918,8 @@ watch(() => webrtc.videoTrack.value, async (track) => {
   }
 })
 
-watch(showTerminal, (visible) => {
-  if (!visible) showTerminalDialog.value = false
+watch([showTerminal, terminalRunning], ([visible, running]) => {
+  if (!visible || !running) showTerminalDialog.value = false
 })
 
 
@@ -2058,7 +2057,7 @@ async function logout() {
 
 function openTerminal() {
   if (!showTerminal.value) return
-  if (!ttydStatus.value?.running) return
+  if (!terminalRunning.value) return
   showTerminalDialog.value = true
 }
 
@@ -3250,7 +3249,7 @@ onUnmounted(() => {
               v-if="consoleLayout === 'floating'"
               :show-stats="showConnectionStats"
               :show-terminal="showTerminal"
-              :terminal-running="!!ttydStatus?.running"
+              :terminal-running="terminalRunning"
               :stats-open="statsSheetOpen"
               :terminal-open="showTerminalDialog"
 
@@ -3358,7 +3357,7 @@ onUnmounted(() => {
         :video-mode="videoMode"
         :direct-h264="useDirectH264"
         :video-rotation="videoRotation"
-        :ttyd-running="ttydStatus?.running"
+        :ttyd-running="terminalRunning"
         :show-power="showPower"
         :atx-enabled="systemStore.atx?.available === true"
         :show-terminal="showTerminal"

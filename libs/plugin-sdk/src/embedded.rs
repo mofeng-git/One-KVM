@@ -14,7 +14,7 @@ pub struct EmbeddedProcess {
     child: Mutex<Child>,
     #[cfg(windows)]
     _job: Job,
-    _runtime: tempfile::TempDir,
+    _runtime: Option<tempfile::TempDir>,
 }
 
 impl EmbeddedProcess {
@@ -41,6 +41,16 @@ impl EmbeddedProcess {
         drop(file);
 
         let mut command = Command::new(path);
+        configure(&mut command, runtime.path())?;
+        Self::spawn(command, Some(runtime))
+    }
+
+    /// Supervise an already installed executable with the same lifetime as a bundled client.
+    pub fn system(command: Command) -> Result<Self> {
+        Self::spawn(command, None)
+    }
+
+    fn spawn(mut command: Command, runtime: Option<tempfile::TempDir>) -> Result<Self> {
         command.stdin(Stdio::null()).kill_on_drop(true);
         for key in [
             "ONE_KVM_TOKEN",
@@ -50,7 +60,6 @@ impl EmbeddedProcess {
         ] {
             command.env_remove(key);
         }
-        configure(&mut command, runtime.path())?;
 
         #[cfg(target_os = "linux")]
         {

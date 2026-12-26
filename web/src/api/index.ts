@@ -135,7 +135,6 @@ export interface PlatformCapabilities {
   otg: FeatureCapability
   audio: FeatureCapability
   diagnostics: FeatureCapability
-  extensions: FeatureCapability
   service_installation: FeatureCapability
 }
 
@@ -185,7 +184,6 @@ export const systemApi = {
     msd_enabled?: boolean
     encoder_backend?: string
     audio_device?: string
-    ttyd_enabled?: boolean
   }) =>
     request<{ success: boolean; message?: string }>('/setup/init', {
       method: 'POST',
@@ -731,9 +729,6 @@ export interface DeviceList {
     usb_bus: string | null
   }>
   udc: Array<{ name: string }>
-  extensions: {
-    ttyd_available: boolean
-  }
 }
 
 function encodeDrivePath(path: string): string {
@@ -795,7 +790,6 @@ export {
   uacApi,
   atxConfigApi,
   audioConfigApi,
-  extensionsApi,
   redfishConfigApi,
   webConfigApi,
   watchdogConfigApi,

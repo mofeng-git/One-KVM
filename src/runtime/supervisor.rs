@@ -4,9 +4,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::config::ConfigStore;
 use crate::events::EventBus;
-use crate::extensions::ExtensionManager;
 use crate::state::AppState;
 
 pub(super) struct RuntimeSupervisor {
@@ -14,18 +12,12 @@ pub(super) struct RuntimeSupervisor {
 }
 
 impl RuntimeSupervisor {
-    pub(super) fn start(
-        state: Arc<AppState>,
-        events: Arc<EventBus>,
-        extensions: Arc<ExtensionManager>,
-        config: ConfigStore,
-    ) -> Self {
+    pub(super) fn start(state: Arc<AppState>, events: Arc<EventBus>) -> Self {
         let web_sessions = state.sessions.clone();
         let redfish_sessions = state.redfish_sessions.clone();
         let mut tasks = spawn_device_info_broadcaster(state, events);
         tasks.push(tokio::spawn(async move { web_sessions.reap().await }));
         tasks.push(tokio::spawn(async move { redfish_sessions.reap().await }));
-        tasks.push(spawn_extension_health_check(extensions, config));
         Self { tasks }
     }
 
@@ -35,22 +27,6 @@ impl RuntimeSupervisor {
         }
         cleanup(state).await;
     }
-}
-
-fn spawn_extension_health_check(
-    extensions: Arc<ExtensionManager>,
-    config: ConfigStore,
-) -> JoinHandle<()> {
-    let task = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(30));
-        loop {
-            interval.tick().await;
-            let config = config.get();
-            extensions.health_check(&config.extensions).await;
-        }
-    });
-    tracing::info!("Extension health check task started");
-    task
 }
 
 fn spawn_device_info_broadcaster(
@@ -185,9 +161,6 @@ fn spawn_device_info_broadcaster(
 }
 
 async fn cleanup(state: &Arc<AppState>) {
-    state.extensions.stop_all().await;
-    tracing::info!("Extensions stopped");
-
     state.plugins.shutdown().await;
 
     if let Err(error) = state.stream_manager.stop().await {

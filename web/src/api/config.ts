@@ -21,11 +21,6 @@ import type {
   AtxDevices,
   AudioConfig,
   AudioConfigUpdate,
-  ExtensionsStatus,
-  ExtensionInfo,
-  ExtensionLogs,
-  TtydConfig,
-  TtydConfigUpdate,
   WebConfigResponse,
   WebConfigUpdate,
   WatchdogConfigResponse,
@@ -209,31 +204,6 @@ export const audioConfigApi = {
 
   update: (config: AudioConfigUpdate) =>
     request<AudioConfig>('/config/audio', {
-      method: 'PATCH',
-      body: JSON.stringify(config),
-    }),
-}
-
-export const extensionsApi = {
-  getAll: () => request<ExtensionsStatus>('/extensions'),
-
-  get: (id: string) => request<ExtensionInfo>(`/extensions/${id}`),
-
-  start: (id: string) =>
-    request<ExtensionInfo>(`/extensions/${id}/start`, {
-      method: 'POST',
-    }),
-
-  stop: (id: string) =>
-    request<ExtensionInfo>(`/extensions/${id}/stop`, {
-      method: 'POST',
-    }),
-
-  logs: (id: string, lines = 100) =>
-    request<ExtensionLogs>(`/extensions/${id}/logs?lines=${lines}`),
-
-  updateTtyd: (config: TtydConfigUpdate) =>
-    request<TtydConfig>('/extensions/ttyd/config', {
       method: 'PATCH',
       body: JSON.stringify(config),
     }),

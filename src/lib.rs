@@ -10,7 +10,6 @@ pub mod db;
 pub mod diagnostics;
 pub mod error;
 pub mod events;
-pub mod extensions;
 pub mod hid;
 #[cfg(feature = "mcp")]
 pub mod mcp;

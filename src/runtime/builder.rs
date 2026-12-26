@@ -9,7 +9,6 @@ use crate::auth::{SessionStore, TwoFactorService, UserStore};
 use crate::config::{AppConfig, ConfigStore};
 use crate::db::{open_database_pool, DatabasePool};
 use crate::events::EventBus;
-use crate::extensions::ExtensionManager;
 use crate::hid::{HidBackendType, HidController};
 #[cfg(unix)]
 use crate::msd::MsdController;
@@ -123,8 +122,6 @@ impl RuntimeBuilder {
         let msd = build_msd(&config, &data_dir, &otg_service, &events).await;
         let atx = build_atx(&config).await;
         let audio = build_audio(&config, &events).await;
-        let extensions = Arc::new(ExtensionManager::new());
-        tracing::info!("Extension manager initialized");
 
         webrtc.set_hid_controller(hid.clone()).await;
         webrtc.set_audio_controller(audio.clone()).await;
@@ -173,7 +170,6 @@ impl RuntimeBuilder {
             msd,
             atx,
             audio,
-            extensions.clone(),
             events.clone(),
             Arc::new(UpdateService::new()),
             shutdown_tx,
@@ -186,16 +182,12 @@ impl RuntimeBuilder {
         state.stream_manager.resume_capture_if_requested().await;
         start_uac_playback(&state, &config).await;
         start_watchdog(&state, &config).await;
-        extensions.set_event_bus(events.clone()).await;
         if let Err(error) = state.plugins.start(&state).await {
             tracing::error!(%error, "Could not initialize plugin manager");
         }
 
-        let extension_config = config_store.get();
-        extensions.start_enabled(&extension_config.extensions).await;
-
         state.publish_device_info().await;
-        let supervisor = RuntimeSupervisor::start(state.clone(), events, extensions, config_store);
+        let supervisor = RuntimeSupervisor::start(state.clone(), events);
 
         Ok(ApplicationRuntime {
             state,
@@ -241,7 +233,9 @@ async fn load_runtime_config(
     let db = open_database_pool(data_dir).await?;
 
     let config_store = ConfigStore::new(db.clone_pool());
-    config_store.load().await?;
+    config_store
+        .load_with_plugins(&data_dir.join("plugins"))
+        .await?;
     let mut config = (*config_store.get()).clone();
     config.apply_platform_defaults();
     normalize_msd_config(data_dir, &config_store, &mut config).await?;

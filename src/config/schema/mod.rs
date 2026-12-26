@@ -1,8 +1,6 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-pub use crate::extensions::ExtensionsConfig;
-
 mod atx;
 mod common;
 mod hid;
@@ -41,7 +39,6 @@ pub struct AppConfig {
     pub stream: StreamConfig,
     pub web: WebConfig,
     pub mcp: McpConfig,
-    pub extensions: ExtensionsConfig,
     pub redfish: RedfishConfig,
     pub watchdog: WatchdogConfig,
     pub uac: UacConfig,

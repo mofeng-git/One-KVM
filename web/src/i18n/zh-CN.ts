@@ -583,11 +583,6 @@ export default {
     otgHelp: 'USB OTG 模式通过 USB 设备控制器直接模拟 HID 设备。需要硬件支持 USB OTG 功能。',
     videoDeviceHelp: '选择用于捕获远程主机画面的视频采集设备。通常是 HDMI 采集卡。',
     videoFormatHelp: 'MJPEG 格式兼容性最好，H.264/H.265 带宽占用更低但需要编码支持。',
-    stepExtensions: '扩展设置',
-    extensionsDescription: '选择要自动启动的扩展服务',
-    ttydTitle: 'Web 终端 (ttyd)',
-    ttydDescription: '在浏览器中访问设备的命令行终端',
-    extensionsHint: '这些设置可以在设置页面中随时更改',
     notInstalled: '未安装',
     passwordStrength: '密码强度',
     passwordWeak: '弱',
@@ -1294,16 +1289,13 @@ export default {
     },
     viewLogs: '查看日志',
     noLogs: '暂无日志',
-    binaryNotFound: '未找到 {path}，请先安装对应程序',
     remoteAccess: {
       title: '远程访问',
     },
     ttyd: {
       title: 'Ttyd 网页终端',
-      desc: '通过 ttyd 提供网页终端访问',
       open: '打开终端',
       openInNewTab: '在新标签页打开',
-      shell: 'Shell',
     },
   },
   stats: {

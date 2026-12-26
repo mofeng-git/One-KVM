@@ -27,7 +27,15 @@ impl ConfigStore {
     }
 
     pub async fn load(&self) -> Result<()> {
-        let (mut config, removed_legacy_fields) = Self::load_config(&self.pool).await?;
+        self.load_inner(None).await
+    }
+
+    pub(crate) async fn load_with_plugins(&self, root: &std::path::Path) -> Result<()> {
+        self.load_inner(Some(root)).await
+    }
+
+    async fn load_inner(&self, plugins: Option<&std::path::Path>) -> Result<()> {
+        let (mut config, removed_legacy_fields) = Self::load_config(&self.pool, plugins).await?;
         config.enforce_invariants();
         if removed_legacy_fields {
             Self::save_config_to_db(&self.pool, &config).await?;
@@ -36,7 +44,10 @@ impl ConfigStore {
         Ok(())
     }
 
-    async fn load_config(pool: &Pool<Sqlite>) -> Result<(AppConfig, bool)> {
+    async fn load_config(
+        pool: &Pool<Sqlite>,
+        plugins: Option<&std::path::Path>,
+    ) -> Result<(AppConfig, bool)> {
         let row: Option<(String,)> =
             sqlx::query_as("SELECT value FROM config WHERE key = 'app_config'")
                 .fetch_optional(pool)
@@ -55,6 +66,15 @@ impl ConfigStore {
                 {
                     removed |= auth.remove("totp_enabled").is_some();
                     removed |= auth.remove("totp_secret").is_some();
+                }
+                if let Some(root) = plugins {
+                    if let Some(shell) = value
+                        .pointer("/extensions/ttyd/shell")
+                        .and_then(|s| s.as_str())
+                    {
+                        crate::plugins::migrate_terminal_shell(root, shell).await?;
+                    }
+                    removed |= value.get("extensions").is_some();
                 }
                 let config =
                     serde_json::from_value(value).map_err(|e| AppError::Config(e.to_string()))?;

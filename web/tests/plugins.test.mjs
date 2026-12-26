@@ -13,6 +13,7 @@ const { pluginText, pluginMenuId, pluginSettingsSection, pluginMenuLabel } = con
 test('first-party manifests use their intended destinations and localize display text', () => {
   const destinations = {
     vnc: 'third-party-access',
+    ttyd: 'ext-ttyd',
     rtsp: 'third-party-access',
     rustdesk: 'third-party-access',
     easytier: 'ext-remote-access',

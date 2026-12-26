@@ -70,9 +70,7 @@ async fn manager_detail(
         date_time_local_offset: offset_str,
         service_entry_point_uuid: mgr_uuid,
         command_shell: CommandShell {
-            service_enabled: state
-                .extensions
-                .check_available(crate::extensions::ExtensionId::Ttyd),
+            service_enabled: state.plugins.is_running("ttyd").await,
             max_concurrent_sessions: 1,
             connect_types_supported: vec!["WebUI".to_string()],
         },

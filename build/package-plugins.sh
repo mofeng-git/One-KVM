@@ -7,7 +7,7 @@ cd "$project_dir"
 target="${1:-$(rustc -vV | sed -n 's/^host: //p')}"
 if (( $# > 0 )); then shift; fi
 if (( $# == 0 )); then
-    set -- rustdesk vnc rtsp easytier airferry easyfrp frpc gostc
+    set -- rustdesk vnc rtsp easytier airferry easyfrp frpc gostc ttyd
     case "$target" in
         x86_64-*-linux-*|aarch64-*-linux-*) set -- "$@" pxe ;;
     esac
@@ -20,7 +20,7 @@ df -h "$target_dir"
 packages=()
 for plugin in "$@"; do
     case "$plugin" in
-        rustdesk|vnc|rtsp|airferry) ;;
+        rustdesk|vnc|rtsp|airferry|ttyd) ;;
         pxe)
             [[ "$target" == *-linux-* ]] || { echo "PXE requires Linux." >&2; exit 1; }
             export ONE_KVM_PXE_ASSETS=build/.plugin-build/pxe

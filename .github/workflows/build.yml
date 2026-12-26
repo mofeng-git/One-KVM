@@ -208,7 +208,7 @@ jobs:
         shell: pwsh
         run: |
           $target = "${{ matrix.target }}"
-          $plugins = @("rustdesk", "vnc", "rtsp", "airferry")
+          $plugins = @("rustdesk", "vnc", "rtsp", "airferry", "ttyd")
           $packages = foreach ($plugin in $plugins) { "-p"; "one-kvm-plugin-$plugin" }
 
           cargo build --release --locked --target $target @packages

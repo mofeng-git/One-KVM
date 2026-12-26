@@ -583,11 +583,6 @@ export default {
     otgHelp: 'USB OTG mode emulates HID devices directly through USB Device Controller. Requires hardware OTG support.',
     videoDeviceHelp: 'Select the video capture device for capturing the remote host display. Usually an HDMI capture card.',
     videoFormatHelp: 'MJPEG has best compatibility. H.264/H.265 uses less bandwidth but requires encoding support.',
-    stepExtensions: 'Extensions',
-    extensionsDescription: 'Choose which extensions to auto-start',
-    ttydTitle: 'Web Terminal (ttyd)',
-    ttydDescription: 'Access device command line in browser',
-    extensionsHint: 'These settings can be changed later in Settings',
     notInstalled: 'Not installed',
     passwordStrength: 'Password Strength',
     passwordWeak: 'Weak',
@@ -1295,16 +1290,13 @@ export default {
     },
     viewLogs: 'View Logs',
     noLogs: 'No logs available',
-    binaryNotFound: '{path} not found, please install the required program',
     remoteAccess: {
       title: 'Remote Access',
     },
     ttyd: {
       title: 'Ttyd Web Terminal',
-      desc: 'Web terminal access via ttyd',
       open: 'Open Terminal',
       openInNewTab: 'Open in New Tab',
-      shell: 'Shell',
     },
   },
   stats: {

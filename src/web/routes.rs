@@ -186,22 +186,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/targets/{id}/wake", post(handlers::targets::wake_target))
         .route("/targets/{id}/power", post(handlers::targets::power_target))
         // Device discovery endpoints
-        .route("/devices/atx", get(handlers::devices::list_atx_devices))
-        // Extension management endpoints
-        .route("/extensions", get(handlers::extensions::list_extensions))
-        .route("/extensions/{id}", get(handlers::extensions::get_extension))
-        .route(
-            "/extensions/{id}/start",
-            post(handlers::extensions::start_extension),
-        )
-        .route(
-            "/extensions/{id}/stop",
-            post(handlers::extensions::stop_extension),
-        )
-        .route(
-            "/extensions/{id}/logs",
-            get(handlers::extensions::get_extension_logs),
-        );
+        .route("/devices/atx", get(handlers::devices::list_atx_devices));
 
     #[cfg(feature = "mcp")]
     let user_routes = user_routes.route(
@@ -225,12 +210,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/config/redfish",
             patch(handlers::config::update_redfish_config),
         );
-
-    #[cfg(feature = "terminal")]
-    let user_routes = user_routes.route(
-        "/extensions/ttyd/config",
-        patch(handlers::extensions::update_ttyd_config),
-    );
 
     let user_routes = user_routes.route(
         "/system/openwrt",

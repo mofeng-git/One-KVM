@@ -1,0 +1,18 @@
+{
+  "abi": 1,
+  "id": "ttyd",
+  "name": { "en-US": "Web terminal", "zh-CN": "网页终端" },
+  "description": {
+    "en-US": "Run the system ttyd through the authenticated One-KVM terminal proxy.",
+    "zh-CN": "通过 One-KVM 的登录会话访问本机 ttyd 终端。"
+  },
+  "author": "SilentWind",
+  "version": "0.3.0",
+  "menu": "ext-ttyd",
+  "capabilities": [],
+  "default_enabled": false,
+  "config_schema": [
+    { "key": "shell", "label": { "en-US": "Shell", "zh-CN": "命令解释器" }, "kind": "text", "default": "" }
+  ],
+  "status_fields": []
+}
