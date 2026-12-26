@@ -60,10 +60,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
     cmake \
     nasm \
-    yasm \
     git \
-    libclang-dev \
-    llvm \
+    libclang1-14 \
+    libclang-common-14-dev \
     wget \
     xz-utils \
     rsync \
@@ -82,9 +81,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libmfx-dev \
     # X11 libraries (for VAAPI)
     libx11-dev \
-    libxcb1-dev \
-    libxau-dev \
-    libxdmcp-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Shared native recipes; architecture and system dependencies stay in this image.

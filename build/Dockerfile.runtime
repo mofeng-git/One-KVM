@@ -35,7 +35,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
     # Platform-specific hardware acceleration
     if [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
         apt-get install -y --no-install-recommends \
-            libva2 libva-drm2 libva-x11-2 libx11-6 libxcb1 libxau6 libxdmcp6 libmfx1 \
+            libva2 libva-drm2 libva-x11-2 libx11-6 libmfx1 \
             i965-va-driver-shaders intel-media-va-driver-non-free vainfo; \
     fi && \
     rm -rf /var/lib/apt/lists/* && \

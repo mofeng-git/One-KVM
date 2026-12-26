@@ -63,10 +63,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     patch \
     pkg-config \
     cmake \
-    nasm \
     git \
-    libclang-dev \
-    llvm \
+    libclang1-14 \
+    libclang-common-14-dev \
     meson \
     ninja-build \
     wget \
@@ -84,12 +83,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install ARMv7 development libraries (without VAAPI/X11 for ARM)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libssl3 \
-    libssl3:armhf \
     libasound2-dev:armhf \
     libudev-dev:armhf \
     linux-libc-dev:armhf \
-    zlib1g-dev:armhf \
     libdrm-dev:armhf \
     && rm -rf /var/lib/apt/lists/*
 

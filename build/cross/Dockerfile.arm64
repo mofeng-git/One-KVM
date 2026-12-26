@@ -63,10 +63,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     patch \
     pkg-config \
     cmake \
-    nasm \
     git \
-    libclang-dev \
-    llvm \
+    libclang1-14 \
+    libclang-common-14-dev \
     meson \
     ninja-build \
     wget \
@@ -84,11 +83,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install ARM64 development libraries (without VAAPI/X11 for ARM)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libssl3 \
-    libssl3:arm64 \
     libasound2-dev:arm64 \
     libudev-dev:arm64 \
-    zlib1g-dev:arm64 \
     linux-libc-dev:arm64 \
     # Note: libjpeg-turbo, libyuv, libvpx, libx264, libx265, libopus are built from source below for static linking
     libdrm-dev:arm64 \
