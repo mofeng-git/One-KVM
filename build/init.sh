@@ -73,6 +73,22 @@ detect_intel_libva_driver
 DATA_DIR="${DATA_DIR:-${ONE_KVM_DATA_DIR:-/etc/one-kvm}}"
 ARGS=(-d "$DATA_DIR")
 
+# Install into the mounted data directory before starting the service. Remember
+# each bundled ID separately so upgrades respect removals and add new plugins.
+for package in /usr/share/one-kvm/plugins/*.onepkg; do
+    [[ -f "$package" ]] || continue
+    id="${package##*/}"
+    id="${id%.onepkg}"
+    marker="$DATA_DIR/plugins/.preinstalled-$id"
+    [[ ! -e "$marker" ]] || continue
+    if [[ -f "$DATA_DIR/plugins/$id/active.json" ]] ||
+        /usr/bin/one-kvm "${ARGS[@]}" plugin install "$package"; then
+        touch "$marker" || echo "[WARN] Could not record preinstallation of $id" >&2
+    else
+        echo "[WARN] Could not install $id, will retry on next startup" >&2
+    fi
+done
+
 # Enable HTTPS if requested
 if [ "${ENABLE_HTTPS:-false}" = "true" ]; then
     ARGS+=(--enable-https)

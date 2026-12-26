@@ -55,7 +55,7 @@ sudo apt install ./one-kvm_0.x.x_<arch>.deb
 
 ### 使用 Docker
 
-**one-kvm** 和 **one-kvm-full** 均包含 One-KVM 主程序和 ttyd。完整版还在 `/usr/share/one-kvm/plugins/gostc.onepkg` 提供 GOSTC 插件包，默认不会自动启用。
+标准版 **one-kvm** 包含 One-KVM 主程序，可按需[安装插件](docs/plugins.md)。完整版 **one-kvm-full** 首次启动时会预装当前架构支持的所有官方插件。
 
 ```bash
 docker run --name one-kvm -itd \

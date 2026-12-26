@@ -117,7 +117,7 @@ while [[ $# -gt 0 ]]; do
             echo "  # Build for current platform and load locally"
             echo "  $0 --platform linux/arm64 --load"
             echo ""
-            echo "  # Build full image (includes the GOSTC plugin package)"
+            echo "  # Build full image (preinstalls all supported official plugins)"
             echo "  $0 --variant full --platform linux/arm64 --load"
             echo ""
             echo "  # Build and push single platform"
@@ -253,9 +253,6 @@ build_for_platform() {
     echo_info "Copying binary..."
     cp "$binary" "$staging/one-kvm"
 
-    # Download tools
-    download_tools "$platform" "$staging"
-
     # Copy init script
     cp "$PROJECT_ROOT/build/init.sh" "$staging/init.sh"
 
@@ -264,9 +261,10 @@ build_for_platform() {
     cp "$ventoy_src/"*.img "$staging/ventoy/"
 
     if [ "$VARIANT" = full ]; then
+        download_tools "$platform" "$staging"
         CARGO_TARGET_DIR="$PROJECT_ROOT/target" ONE_KVM_PLUGIN_CARGO=cross \
-            bash "$PROJECT_ROOT/build/package-plugins.sh" "$target" gostc
-        cp "$PROJECT_ROOT/target/plugins/one-kvm-gostc-$target.onepkg" "$staging/gostc.onepkg"
+            ONE_KVM_PLUGIN_OUTPUT_DIR="$staging/plugins" \
+            bash "$PROJECT_ROOT/build/package-plugins.sh" "$target"
     fi
     cp "$PROJECT_ROOT/build/Dockerfile.runtime" "$staging/Dockerfile"
 

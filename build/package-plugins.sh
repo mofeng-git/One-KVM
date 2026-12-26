@@ -58,7 +58,12 @@ done
 extension=
 if [[ "$target" == *windows* ]]; then extension=.exe; fi
 for plugin in "$@"; do
+    output="$target_dir/plugins/one-kvm-$plugin-$target.onepkg"
+    if [[ -n "${ONE_KVM_PLUGIN_OUTPUT_DIR:-}" ]]; then
+        # Docker stages a single architecture and uses the plugin ID at startup.
+        output="$ONE_KVM_PLUGIN_OUTPUT_DIR/$plugin.onepkg"
+    fi
     python3 scripts/pack-plugin.py --manifest "plugins/$plugin/manifest.json" \
         --binary "$target_dir/$target/release/one-kvm-plugin-$plugin$extension" --target "$target" \
-        --output "$target_dir/plugins/one-kvm-$plugin-$target.onepkg"
+        --output "$output"
 done

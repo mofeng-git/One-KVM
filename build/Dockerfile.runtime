@@ -49,7 +49,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 COPY --chmod=755 init.sh /init.sh
 
 # Copy binaries (these are placed by the build script)
-COPY --chmod=755 one-kvm ttyd /usr/bin/
+COPY --chmod=755 one-kvm /usr/bin/
 
 # Copy ventoy resources if they exist
 COPY ventoy/ /etc/one-kvm/ventoy/
@@ -58,7 +58,8 @@ COPY ventoy/ /etc/one-kvm/ventoy/
 CMD ["/init.sh"]
 
 FROM runtime AS full
-COPY gostc.onepkg /usr/share/one-kvm/plugins/gostc.onepkg
+COPY --chmod=755 ttyd /usr/bin/
+COPY plugins/ /usr/share/one-kvm/plugins/
 
 # Keep minimal as the default when no target is specified.
 FROM runtime AS minimal

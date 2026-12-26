@@ -55,7 +55,7 @@ Replace the version and architecture in the filename with the actual downloaded 
 
 ### Docker
 
-Both **one-kvm** and **one-kvm-full** include One-KVM and ttyd. The full image also contains the GOSTC plugin package at `/usr/share/one-kvm/plugins/gostc.onepkg`. It is not enabled automatically.
+The standard **one-kvm** image includes One-KVM. You can [install plugins](docs/plugins.md) as needed. On first startup, **one-kvm-full** installs all official plugins supported on your architecture.
 
 ```bash
 docker run --name one-kvm -itd \
