@@ -28,7 +28,6 @@ REGISTRY="${REGISTRY:-}"  # e.g., docker.io/username or ghcr.io/username
 IMAGE_NAME="${IMAGE_NAME:-}"
 TAG="${TAG:-latest}"
 VARIANT="${VARIANT:-minimal}"
-INCLUDE_THIRD_PARTY=false
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BASE_STAGING_DIR="$PROJECT_ROOT/build-staging"
@@ -137,12 +136,7 @@ done
 
 # Normalize variant and image name
 case "$VARIANT" in
-    minimal)
-        INCLUDE_THIRD_PARTY=false
-        ;;
-    full)
-        INCLUDE_THIRD_PARTY=true
-        ;;
+    minimal|full) ;;
     *)
         echo_error "Unknown variant: $VARIANT (expected: minimal or full)"
         exit 1
@@ -269,15 +263,12 @@ build_for_platform() {
     local ventoy_src="$PROJECT_ROOT/libs/ventoy-img-rs/resources"
     cp "$ventoy_src/"*.img "$staging/ventoy/"
 
-    # Copy Dockerfile
-    local dockerfile="$PROJECT_ROOT/build/Dockerfile.runtime"
-    if [ "$INCLUDE_THIRD_PARTY" = true ]; then
+    if [ "$VARIANT" = full ]; then
         CARGO_TARGET_DIR="$PROJECT_ROOT/target" ONE_KVM_PLUGIN_CARGO=cross \
             bash "$PROJECT_ROOT/build/package-plugins.sh" "$target" gostc
         cp "$PROJECT_ROOT/target/plugins/one-kvm-gostc-$target.onepkg" "$staging/gostc.onepkg"
-        dockerfile="$PROJECT_ROOT/build/Dockerfile.runtime-full"
     fi
-    cp "$dockerfile" "$staging/Dockerfile"
+    cp "$PROJECT_ROOT/build/Dockerfile.runtime" "$staging/Dockerfile"
 
     # Build Docker image
     echo_info "Building Docker image..."
@@ -285,7 +276,7 @@ build_for_platform() {
     local full_image=$(get_full_image_name)
     local arch_tag="${target//_/-}"
 
-    local build_cmd="docker buildx build --platform $platform"
+    local build_cmd="docker buildx build --platform $platform --target $VARIANT"
     build_cmd="$build_cmd --build-arg TARGETPLATFORM=$platform"
     if [ -n "${APT_MIRROR:-}" ]; then
         build_cmd="$build_cmd --build-arg APT_MIRROR=$APT_MIRROR"

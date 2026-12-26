@@ -5,7 +5,7 @@
 
 ARG TARGETPLATFORM=linux/amd64
 
-FROM debian:12-slim
+FROM debian:12-slim AS runtime
 
 ARG TARGETPLATFORM
 ARG APT_MIRROR=
@@ -38,10 +38,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
         apt-get install -y --no-install-recommends \
             libva2 libva-drm2 libva-x11-2 libx11-6 libxcb1 libxau6 libxdmcp6 libmfx1 \
             i965-va-driver-shaders intel-media-va-driver-non-free vainfo; \
-    elif [ "$TARGETPLATFORM" = "linux/arm64" ]; then \
-        apt-get install -y --no-install-recommends \
-            libdrm2 libva2; \
-    elif [ "$TARGETPLATFORM" = "linux/arm/v7" ]; then \
+    elif [ "$TARGETPLATFORM" = "linux/arm64" ] || [ "$TARGETPLATFORM" = "linux/arm/v7" ]; then \
         apt-get install -y --no-install-recommends \
             libdrm2 libva2; \
     fi && \
@@ -59,3 +56,9 @@ COPY ventoy/ /etc/one-kvm/ventoy/
 
 # Entrypoint
 CMD ["/init.sh"]
+
+FROM runtime AS full
+COPY gostc.onepkg /usr/share/one-kvm/plugins/gostc.onepkg
+
+# Keep minimal as the default when no target is specified.
+FROM runtime AS minimal

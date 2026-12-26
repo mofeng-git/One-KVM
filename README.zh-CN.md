@@ -55,7 +55,7 @@ sudo apt install ./one-kvm_0.x.x_<arch>.deb
 
 ### 使用 Docker
 
-镜像分为 **one-kvm**（One-KVM 主程序 + ttyd）与 **one-kvm-full**（另含 gostc、easyfrpc、easytier-core、easytier-cli、frpc 等可选扩展），按需选用。
+**one-kvm** 和 **one-kvm-full** 均包含 One-KVM 主程序和 ttyd。完整版还在 `/usr/share/one-kvm/plugins/gostc.onepkg` 提供 GOSTC 插件包，默认不会自动启用。
 
 ```bash
 docker run --name one-kvm -itd \

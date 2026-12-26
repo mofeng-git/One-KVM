@@ -55,7 +55,7 @@ Replace the version and architecture in the filename with the actual downloaded 
 
 ### Docker
 
-Images come in two variants: **one-kvm** (the One-KVM main program + ttyd) and **one-kvm-full** (also includes optional extensions such as gostc, easyfrpc, easytier-core, easytier-cli, and frpc). Choose one as needed.
+Both **one-kvm** and **one-kvm-full** include One-KVM and ttyd. The full image also contains the GOSTC plugin package at `/usr/share/one-kvm/plugins/gostc.onepkg`. It is not enabled automatically.
 
 ```bash
 docker run --name one-kvm -itd \
