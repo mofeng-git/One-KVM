@@ -48,7 +48,7 @@ build_arch() {
     esac
 
     echo "=== Building: $rust_target (via cross with custom Dockerfile) ==="
-    if [[ "${ONE_KVM_BUILD_DEB:-0}" == 1 && "$rust_target" == aarch64-unknown-linux-gnu ]]; then
+    if [[ "$rust_target" == aarch64-unknown-linux-gnu ]]; then
         if [[ ! -d build/.cedarc-v2.0 ]]; then
             git clone --depth 1 --branch aiot-linux-v1.5.0 \
                 https://gitlab.com/tina5.0_aiot/media/cedarc-release/libcedarc_v2.0.git build/.cedarc-v2.0
@@ -59,7 +59,7 @@ build_arch() {
         mkdir -p "$release_dir"
         env "${cross_env[@]}" cross build --release --locked -j16 --target "$rust_target" \
             "${feature_args[@]}" --features allwinner --message-format=json-render-diagnostics \
-            > "$release_dir/deb-build.jsonl"
+            > "$release_dir/arm64-build.jsonl"
     else
         env "${cross_env[@]}" cross build --release --locked -j16 --target "$rust_target" "${feature_args[@]}"
     fi
@@ -72,10 +72,10 @@ case "${1:-all}" in
             build_arch "$target"
         done
         ;;
-    x86_64|arm64|armv7)
+    x86_64|arm64|aarch64|armv7)
         case "$1" in
             x86_64) build_arch "x86_64-unknown-linux-gnu" ;;
-            arm64) build_arch "aarch64-unknown-linux-gnu" ;;
+            arm64|aarch64) build_arch "aarch64-unknown-linux-gnu" ;;
             armv7) build_arch "armv7-unknown-linux-gnueabihf" ;;
         esac
         ;;

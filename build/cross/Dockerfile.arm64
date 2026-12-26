@@ -87,7 +87,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl3 \
     libssl3:arm64 \
     libasound2-dev:arm64 \
-    libv4l-dev:arm64 \
     libudev-dev:arm64 \
     zlib1g-dev:arm64 \
     linux-libc-dev:arm64 \

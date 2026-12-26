@@ -73,7 +73,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libtool \
     # Core system libraries
     libasound2-dev \
-    libv4l-dev \
     libudev-dev \
     linux-libc-dev \
     zlib1g-dev \

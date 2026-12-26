@@ -87,7 +87,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl3 \
     libssl3:armhf \
     libasound2-dev:armhf \
-    libv4l-dev:armhf \
     libudev-dev:armhf \
     linux-libc-dev:armhf \
     zlib1g-dev:armhf \

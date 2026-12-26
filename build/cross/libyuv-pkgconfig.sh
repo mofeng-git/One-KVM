@@ -6,7 +6,7 @@ prefix="${1:?installation prefix required}"
 libdir="${2:?library directory required}"
 output="${3:?pkg-config output directory required}"
 [[ -f "$prefix/include/libyuv.h" ]] || { echo "Missing $prefix/include/libyuv.h" >&2; exit 1; }
-[[ -f "$libdir/libyuv.a" || -f "$libdir/libyuv.so" ]] || { echo "Missing libyuv in $libdir" >&2; exit 1; }
+[[ -f "$libdir/libyuv.a" ]] || { echo "Missing libyuv.a in $libdir" >&2; exit 1; }
 mkdir -p "$output"
 cat > "$output/libyuv.pc" <<EOF
 prefix=$prefix

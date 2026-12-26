@@ -3,7 +3,7 @@
 # Packages pre-compiled binaries into runtime Docker images
 #
 # Prerequisites:
-#   1. Build binaries first: cross build --release --target <target>
+#   1. Build binaries first: ./build/build-images.sh [arch]
 #   2. Docker with buildx support
 #
 # Usage:
@@ -228,17 +228,12 @@ build_for_platform() {
 
     # Create staging directory
     rm -rf "$staging"
-    mkdir -p "$staging/ventoy"
+    mkdir -p "$staging/ventoy" "$staging/lib"
 
     # Build binary if requested
     if [ "$BUILD_BINARY" = true ]; then
         echo_info "Building binary with cross..."
-        cd "$PROJECT_ROOT"
-        local feature_args=()
-        case "$target" in
-            aarch64-*|armv7-*) feature_args=(--features rkmpp) ;;
-        esac
-        cross build --release --target "$target" "${feature_args[@]}"
+        bash "$SCRIPT_DIR/build-images.sh" "${target%%-*}"
     fi
 
     # Check binary exists
@@ -252,6 +247,10 @@ build_for_platform() {
     # Copy binary to staging
     echo_info "Copying binary..."
     cp "$binary" "$staging/one-kvm"
+
+    if [[ "$platform" == linux/arm64 ]]; then
+        python3 "$SCRIPT_DIR/package-allwinner.py" "$(dirname "$binary")" "$staging/lib/aarch64-linux-gnu"
+    fi
 
     # Copy init script
     cp "$PROJECT_ROOT/build/init.sh" "$staging/init.sh"

@@ -82,8 +82,6 @@ jobs:
         run: cargo install cross --version 0.2.5 --locked
 
       - name: Build linux binary
-        env:
-          ONE_KVM_BUILD_DEB: '1'
         run: bash build/build-images.sh
 
       - name: Package deb

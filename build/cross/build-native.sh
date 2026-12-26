@@ -63,12 +63,12 @@ case "$library" in
             "-DJPEG_INCLUDE_DIR=$prefix/include" "-DJPEG_LIBRARY=$prefix/lib/libjpeg.a" \
             "-DCMAKE_C_FLAGS=-DHAVE_JPEG -I$prefix/include" \
             "-DCMAKE_CXX_FLAGS=-DHAVE_JPEG -I$prefix/include"
-        cd build
-        install_make
-        if [[ -n "${OPENWRT_CROSS:-}" ]]; then
-            # The APK uses the static archive installed alongside libyuv.so.
-            rm -f "$prefix"/lib/libyuv.so*
-        fi
+        # Upstream's install target also builds libyuv.so and yuvconvert.
+        cmake --build build --target yuv --parallel "$(nproc)"
+        install -Dm644 build/libyuv.a "$prefix/lib/libyuv.a"
+        cp -R include/. "$prefix/include/"
+        # OpenWrt may reuse a prefix populated by an older build.
+        rm -f "$prefix"/lib/libyuv.so*
         bash "$script_dir/libyuv-pkgconfig.sh" "$prefix" "$prefix/lib" "$prefix/lib/pkgconfig"
         rm -rf "$build_dir/libyuv"
         ;;
