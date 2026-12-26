@@ -35,13 +35,18 @@ jobs:
         with:
           node-version: 24
 
+      - name: Check Rust workspace manifests
+        run: cargo metadata --locked --no-deps --format-version 1 > /dev/null
+
       - name: Build frontend
         working-directory: web
         run: |
-          npm install
+          npm ci
+          node --test tests/*.test.mjs
           npm run build
 
       - name: Upload frontend dist
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -50,6 +55,7 @@ jobs:
           retention-days: 7
 
   deb:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     needs: frontend
     timeout-minutes: 120
@@ -108,6 +114,7 @@ jobs:
           retention-days: 7
 
   windows:
+    if: github.event_name == 'workflow_dispatch'
     name: Windows (${{ matrix.arch }})
     runs-on: windows-2022
     needs: frontend
@@ -223,6 +230,7 @@ jobs:
           retention-days: 7
 
   openwrt:
+    if: github.event_name == 'workflow_dispatch'
     name: OpenWrt
     runs-on: ubuntu-24.04
     needs: frontend
