@@ -98,24 +98,29 @@ One-KVM 在 [AGPL-3.0-only](LICENSE) 许可下发布。
 
 ## 赞助
 
-本项目得到以下赞助商的支持：
+[远方](https://runyf.cn/) 为长期赞助作者，如需要成品硬件套装也可以看看他的店铺（闲鱼用户名：小远技术店铺）。
 
-**文件存储服务：**
-- **[Huang1111公益计划](https://pan.huang1111.cn/s/mxkx3T1)** - 提供免登录下载服务
-
-**云服务商**
-
-- **[林枫云](https://www.dkdun.cn)** - 赞助了本项目服务器
-
-  <img  height="128" alt="林枫云" src="https://docs.one-kvm.cn/img/36076FEFF0898A80EBD5756D28F4076C.png" />
-
-  林枫云主营国内外地域的精品线路业务服务器、高主频游戏服务器和大带宽服务器。
-
-- **[贝塔网络](https://my.beita.cc/?ref=github_onekvm)** - 赞助了本项目服务器
-
-  <img height="128" alt="BTBT" src="https://github.com/user-attachments/assets/c442d5f5-d72f-4a07-b9f4-400a6a0c3f1e" />
-
-  远程电脑、消费级GPU服务器、独服物理机，全自动在线交付。
-
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <code>文件存储服务</code><br>
+      <a href="https://pan.huang1111.cn/s/mxkx3T1"><img src="https://docs.one-kvm.cn/img/huang1111.png" height="56" alt="Huang1111"></a><br>
+      <a href="https://pan.huang1111.cn/s/mxkx3T1"><strong>Huang1111公益计划</strong></a><br>
+      <sub>提供免登录下载服务</sub>
+    </td>
+    <td width="33%" valign="top">
+      <code>云服务商</code><br>
+      <a href="https://www.dkdun.cn"><img src="https://docs.one-kvm.cn/img/36076FEFF0898A80EBD5756D28F4076C.png" height="56" alt="林枫云"></a><br>
+      <a href="https://www.dkdun.cn"><strong>林枫云</strong></a><br>
+      <sub>主营国内外地域的精品线路业务服务器、高主频游戏服务器和大带宽服务器。</sub>
+    </td>
+    <td width="33%" valign="top">
+      <code>云服务商</code><br>
+      <a href="https://my.beita.cc/?ref=github_onekvm"><img src="https://docs.one-kvm.cn/img/btbt.png" height="56" alt="贝塔网络"></a><br>
+      <a href="https://my.beita.cc/?ref=github_onekvm"><strong>贝塔网络</strong></a><br>
+      <sub>远程电脑、消费级GPU服务器、独服物理机，全自动在线交付。</sub>
+    </td>
+  </tr>
+</table>
 
 如果您觉得 One-KVM 对您有所帮助，欢迎通过 **[为爱发电](https://afdian.com/a/silentwind)** 赞助我们。

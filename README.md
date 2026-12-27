@@ -116,22 +116,27 @@ Please use One-KVM only for lawful purposes and comply with applicable laws and 
 
 ## Sponsorship
 
-**File hosting**
-
-- **[Huang1111 public-interest program](https://pan.huang1111.cn/s/mxkx3T1)** — provides downloads without requiring an account
-
-**Cloud service providers**
-
-- **[林枫云](https://www.dkdun.cn)** — sponsored the project's servers
-
-  <img height="128" alt="林枫云" src="https://docs.one-kvm.cn/img/36076FEFF0898A80EBD5756D28F4076C.png" />
-
-  林枫云 primarily provides premium-route servers in domestic and international regions, high-frequency game servers, and high-bandwidth servers.
-
-- **[Beta Network](https://my.beita.cc/?ref=github_onekvm)** — sponsored the project's servers
-
-  <img height="128" alt="BTBT" src="https://github.com/user-attachments/assets/c442d5f5-d72f-4a07-b9f4-400a6a0c3f1e" />
-
-  Remote computers, consumer GPU servers, and dedicated physical machines with fully automated online delivery.
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <code>File hosting</code><br>
+      <a href="https://pan.huang1111.cn/s/mxkx3T1"><img src="https://docs.one-kvm.cn/img/huang1111.png" height="56" alt="Huang1111"></a><br>
+      <a href="https://pan.huang1111.cn/s/mxkx3T1"><strong>Huang1111 public-interest program</strong></a><br>
+      <sub>Provides downloads without requiring an account</sub>
+    </td>
+    <td width="33%" valign="top">
+      <code>Cloud service provider</code><br>
+      <a href="https://www.dkdun.cn"><img src="https://docs.one-kvm.cn/img/36076FEFF0898A80EBD5756D28F4076C.png" height="56" alt="林枫云"></a><br>
+      <a href="https://www.dkdun.cn"><strong>林枫云</strong></a><br>
+      <sub>Primarily provides premium-route servers in domestic and international regions, high-frequency game servers, and high-bandwidth servers.</sub>
+    </td>
+    <td width="33%" valign="top">
+      <code>Cloud service provider</code><br>
+      <a href="https://my.beita.cc/?ref=github_onekvm"><img src="https://docs.one-kvm.cn/img/btbt.png" height="56" alt="Beta Network"></a><br>
+      <a href="https://my.beita.cc/?ref=github_onekvm"><strong>Beta Network</strong></a><br>
+      <sub>Remote computers, consumer GPU servers, and dedicated physical machines with fully automated online delivery.</sub>
+    </td>
+  </tr>
+</table>
 
 If you find One-KVM helpful, you are welcome to sponsor us through **[Afdian](https://afdian.com/a/silentwind)**.
