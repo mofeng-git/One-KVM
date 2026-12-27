@@ -70,9 +70,7 @@ async fn manager_detail(
         date_time_local_offset: offset_str,
         service_entry_point_uuid: mgr_uuid,
         command_shell: CommandShell {
-            service_enabled: state
-                .extensions
-                .check_available(crate::extensions::ExtensionId::Ttyd),
+            service_enabled: state.plugins.is_running("ttyd").await,
             max_concurrent_sessions: 1,
             connect_types_supported: vec!["WebUI".to_string()],
         },
@@ -83,7 +81,10 @@ async fn manager_detail(
         },
         virtual_media: odata_ref(&format!("/redfish/v1/Managers/{}/VirtualMedia", manager_id)),
         links: ManagerLinks {
-            manager_for_servers: vec![odata_ref(&format!("/redfish/v1/Systems/{}", RESOURCE_ID))],
+            manager_for_servers: super::systems::system_ids(&state.config.get())
+                .iter()
+                .map(|id| odata_ref(&format!("/redfish/v1/Systems/{}", id)))
+                .collect(),
             manager_for_chassis: vec![odata_ref(&format!("/redfish/v1/Chassis/{}", RESOURCE_ID))],
         },
         network_protocol: odata_ref(&format!(

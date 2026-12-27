@@ -43,37 +43,24 @@ fn build_common(builder: &mut Build) {
         .write_to_file(Path::new(&env::var_os("OUT_DIR").unwrap()).join("common_ffi.rs"))
         .unwrap();
 
-    // system
-    #[cfg(windows)]
-    {
-        for lib in ["d3d11", "dxgi"] {
-            println!("cargo:rustc-link-lib={}", lib);
-        }
-    }
-
     builder.include(&common_dir);
-
-    // platform
     let platform_path = common_dir.join("platform");
-    #[cfg(windows)]
-    {
-        let win_path = platform_path.join("win");
-        builder.include(&win_path);
-        builder.file(win_path.join("win.cpp"));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let linux_path = platform_path.join("linux");
-        builder.include(&linux_path);
-        builder.file(linux_path.join("linux.cpp"));
-    }
-
-    // Unsupported platforms
-    if target_os != "windows" && target_os != "linux" {
-        panic!(
-            "Unsupported OS: {}. Only Windows and Linux are supported.",
-            target_os
-        );
+    match target_os.as_str() {
+        "windows" => {
+            builder.cpp(true);
+            for lib in ["d3d11", "dxgi", "dxguid"] {
+                println!("cargo:rustc-link-lib={lib}");
+            }
+            let win_path = platform_path.join("win");
+            builder.include(&win_path).file(win_path.join("win.cpp"));
+        }
+        "linux" => {
+            let linux_path = platform_path.join("linux");
+            builder
+                .include(&linux_path)
+                .file(linux_path.join("linux.cpp"));
+        }
+        _ => panic!("Unsupported OS: {target_os}. Only Windows and Linux are supported."),
     }
 
     // tool
@@ -126,10 +113,7 @@ mod ffmpeg {
         let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap();
 
         let dyn_libs: Vec<&str> = if target_os == "windows" {
-            [
-                "User32", "bcrypt", "ole32", "advapi32", "mfuuid", "strmiids",
-            ]
-            .to_vec()
+            ["user32", "bcrypt", "ole32", "advapi32", "mfuuid"].to_vec()
         } else if target_os == "linux" {
             // Base libraries for all Linux platforms
             let mut v = vec!["drm", "stdc++"];

@@ -6,12 +6,6 @@ pub struct DeviceList {
     pub serial: Vec<SerialDevice>,
     pub audio: Vec<AudioDevice>,
     pub udc: Vec<UdcDevice>,
-    pub extensions: ExtensionsAvailability,
-}
-
-#[derive(Serialize)]
-pub struct ExtensionsAvailability {
-    pub ttyd_available: bool,
 }
 
 #[derive(Serialize)]
@@ -94,7 +88,6 @@ fn extract_usb_bus_from_bus_info(bus_info: &str) -> Option<String> {
 }
 
 pub async fn list_devices(State(state): State<Arc<AppState>>) -> Json<DeviceList> {
-
     // Detect video devices
     let video_devices = match state.stream_manager.list_devices().await {
         Ok(devices) => devices
@@ -171,19 +164,11 @@ pub async fn list_devices(State(state): State<Arc<AppState>>) -> Json<DeviceList
         Err(_) => vec![],
     };
 
-    // Check extension availability
-    let ttyd_available = state
-        .extensions
-        .check_available(crate::extensions::ExtensionId::Ttyd);
-
     Json(DeviceList {
         video: video_devices,
         serial: serial_devices,
         audio: audio_devices,
         udc: udc_devices,
-        extensions: ExtensionsAvailability {
-            ttyd_available,
-        },
     })
 }
 

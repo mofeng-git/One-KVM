@@ -229,7 +229,7 @@ mod http_tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(names.len(), 8);
+        assert_eq!(names.len(), 10);
         assert!(names.contains(&"one_kvm_screenshot"));
         assert!(names.contains(&"one_kvm_execute_actions"));
         assert!(names.contains(&"one_kvm_get_status"));
@@ -239,6 +239,8 @@ mod http_tests {
             "one_kvm_list_media",
             "one_kvm_mount_media",
             "one_kvm_unmount_media",
+            "one_kvm_list_targets",
+            "one_kvm_switch_target",
         ] {
             assert!(names.contains(&name));
         }

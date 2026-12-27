@@ -18,44 +18,15 @@
 
 完整文档可访问 [One-KVM Rust 文档站点](https://docs.one-kvm.cn/)。
 
-## 功能介绍
-
-**核心功能**
-
-| 功能 | 能力说明 |
-|------|----------|
-| 视频采集与传输 | 支持 USB HDMI 采集卡、MIPI CSI 和 RK3588 HDMI IN，提供 MJPEG、WebRTC（H.264 / H.265 / VP8 / VP9）和 H.264 WebSocket 直连 |
-| 视频编码 | 支持 VAAPI / QSV / NVENC / AMF / RKMPP / V4L2 M2M 硬件编码、可选 Allwinner VE，以及软件编码兜底 |
-| 键鼠控制 | 支持 USB OTG HID、CH340 + CH9329 串口 HID 和蓝牙 HID；USB / 串口支持绝对与相对鼠标模式，蓝牙支持相对鼠标模式 |
-| 虚拟媒体 | 通过 USB Mass Storage 挂载 ISO / IMG 镜像，支持虚拟光驱、虚拟 U 盘和 Ventoy 多镜像启动 |
-| ATX 电源控制 | 支持 GPIO、USB HID / 串口继电器，实现开关机、强制关机和重启；GPIO 可检测电源与硬盘活动指示灯 |
-| 网络唤醒 | 支持 Wake-on-LAN（WOL），可选择发送网卡并保存唤醒历史 |
-| 音频传输 | 支持 Linux ALSA / Windows WASAPI 采集与 Opus 编码，通过 WebSocket / WebRTC 传输被控机音频 |
-| USB 麦克风 | 通过 USB OTG UAC 将浏览器麦克风音频传入被控机 |
-| USB 网络共享 | 支持 NCM / ECM / RNDIS 虚拟网卡，将被控机通过 USB 桥接到有线网络 |
-| 远程客户端接入 | 内置 RustDesk 与 VNC 服务；RustDesk 支持 ID 服务与 IP 直连，VNC 支持 Tight JPEG / H.264 |
-| RTSP 视频流 | 提供 H.264 / H.265 RTSP 视频流，支持用户名与密码认证 |
-
-具体功能可用性取决于运行平台、硬件与驱动。
-
 ## 安装使用
+
+### Windows、Debian / Ubuntu、OpenWrt
 
 预编译文件在 [GitHub Releases](https://github.com/mofeng-git/One-KVM/releases)。
 
-### 使用 deb 安装（Debian / Ubuntu）
+### Docker
 
-从 Releases 下载与本机架构匹配的 `one-kvm_*.deb`，在包所在目录执行：
-
-```bash
-sudo apt update
-sudo apt install ./one-kvm_0.x.x_<arch>.deb
-```
-
-将文件名中的版本号与架构替换为实际下载的包名。
-
-### 使用 Docker
-
-镜像分为 **one-kvm**（One-KVM 主程序 + ttyd）与 **one-kvm-full**（另含 gostc、easyfrpc、easytier-core、easytier-cli、frpc 等可选扩展），按需选用。
+标准版 **one-kvm** 包含 One-KVM 主程序，可按需[安装插件](docs/plugins.md)。完整版 **one-kvm-full** 首次启动时会预装当前架构支持的所有官方插件。
 
 ```bash
 docker run --name one-kvm -itd \
@@ -71,13 +42,55 @@ docker run --name one-kvm -itd \
 
 One-KVM 已上架飞牛 **应用市场**，在 NAS 上直接搜索安装即可。
 
-### 访问 Web 与首次配置
+### 访问 Web
 
 浏览器访问 `http://<设备 IP>:8080`（飞牛 NAS 安装后为 8420 端口）。首次访问将引导完成初始配置。
 
+## 支持情况
+
+| 功能 | Windows（x64 / x86） | Linux AMD64 | Linux ARM64 | Linux ARMv7 | OpenWrt x64 | OpenWrt ARM64 | OpenWrt ARMv7 |
+|---|---|---|---|---|---|---|---|
+| 硬件编码加速 | QSV、NVENC、AMF | VA-API、QSV | RKMPP、V4L2 M2M、全志 AVE（VE） | RKMPP、V4L2 M2M | V4L2 M2M | RKMPP、V4L2 M2M | RKMPP、V4L2 M2M |
+| 硬件解码 | / | / | RKMPP、V4L2 M2M | RKMPP、V4L2 M2M | / | RKMPP、V4L2 M2M | RKMPP、V4L2 M2M |
+| HID 驱动 | CH9329 | CH9329、蓝牙（BlueZ） | OTG、CH9329、CH9329 + OTG、蓝牙（BlueZ） | OTG、CH9329、CH9329 + OTG、蓝牙（BlueZ） | CH9329、蓝牙（BlueZ） | OTG、CH9329、CH9329 + OTG、蓝牙（BlueZ） | OTG、CH9329、CH9329 + OTG、蓝牙（BlueZ） |
+| 视频采集 | DirectShow | V4L2（USB UVC） | V4L2（USB UVC、MIPI CSI、RK3588 HDMI IN） | V4L2（USB UVC、MIPI CSI） | V4L2（USB UVC） | V4L2（USB UVC、MIPI CSI、RK3588 HDMI IN） | V4L2（USB UVC、MIPI CSI） |
+| 虚拟媒体 | / | / | ISO / IMG、Ventoy | ISO / IMG、Ventoy | / | ISO / IMG、Ventoy | ISO / IMG、Ventoy |
+| USB OTG 扩展 | / | / | UAC、NCM / ECM / RNDIS（NetworkManager 桥接） | UAC、NCM / ECM / RNDIS（NetworkManager 桥接） | / | UAC、NCM / ECM / RNDIS（netifd 桥接） | UAC、NCM / ECM / RNDIS（netifd 桥接） |
+| 音频采集 | WASAPI | ALSA | ALSA | ALSA | ALSA | ALSA | ALSA |
+| ATX 电源控制 | 串口继电器、WOL | 串口继电器、USB HID 继电器、WOL | GPIO、串口继电器、USB HID 继电器、WOL | GPIO、串口继电器、USB HID 继电器、WOL | 串口继电器、USB HID 继电器、WOL | GPIO、串口继电器、USB HID 继电器、WOL | GPIO、串口继电器、USB HID 继电器、WOL |
+
+> 补充说明
+> - **硬件编码 / 解码格式**：硬件编码支持 H.264 / H.265（VA-API 额外支持 VP8 / VP9）；硬件解码仅支持 MJPEG 格式（RKMPP、V4L2 M2M）。晶晨设备需要使用作者编写的 Amlogic V4L2 M2M 驱动，才能实现 V4L2 M2M H.264 / H.265 硬件编码和 MJPEG 硬件解码。
+> - **Linux / OpenWrt 构建差异**：Linux AMD64 官方交叉构建的 FFmpeg 当前只启用 VA-API、QSV 编码器；代码中保留 NVENC / AMF 后端，但需要自行使用启用对应编码器的 FFmpeg 构建。Linux ARM64 DEB / Docker 构建启用 `allwinner` 特性并随包提供 libvencoder 运行库，需要设备存在 `/dev/cedar_dev_ve2`（如 A733）；官方 OpenWrt ARM64 为 musl 构建，未启用该特性。OpenWrt ARM64 / ARMv7 官方构建启用 `rkmpp` 特性，并启用 RKMPP 与 V4L2 M2M 编码；OpenWrt x64 只启用 V4L2 M2M，不含 VA-API / QSV。
+> - **内核特性**：参考 [One-KVM-OS](https://github.com/mofeng-git/One-KVM-OS)，USB OTG 的 HID / 虚拟媒体 / UAC / 网络共享需内核启用 `CONFIG_USB_GADGET`、`CONFIG_USB_CONFIGFS` 及对应 `F_HID`、`F_MASS_STORAGE`、`F_UAC1/UAC2`、`F_NCM/ECM/RNDIS`，并在 DTS 中将 USB 控制器设为 peripheral / dual-role；HID 远程唤醒及解绑重绑稳定性需 PiKVM 的 `f_hid` / DWC2 补丁（`1001`–`1003`），虚拟光驱及分别为 flash / CD-ROM 设置 inquiry 字符串需 MSD 补丁（`2001`、`2002`），UAC 挂起初始化问题需 `u_audio` 补丁（`6001`）；晶晨硬件编解码需应用 `vendor/meson-codec` 的完整 Linux 6.12 补丁系列、VDEC/HCODEC 设备树、`CONFIG_VIDEO_MESON_VENC` / `CONFIG_VIDEO_MESON_VDEC`、CMA 与编解码固件，才能实现 S805/S905/S912 的 H.264 硬编（S912/GXM 另支持 HEVC）及 S805 的 MJPEG 硬解；瑞芯微 RKMPP 依赖 BSP 内核与板级 DTS 启用 MPP 节点。
+> - **OTG 相关功能**：OTG HID、虚拟媒体、UAC 麦克风和 USB 网络共享依赖 Linux USB Gadget / configfs 与可用的 UDC；AMD64 平台通常没有 USB Device（OTG）控制器，因此不支持上述 OTG 功能；OpenWrt ARM 平台需要额外安装对应的 USB Gadget 内核模块。
+
+## 从源码构建
+
+如果只想运行 One-KVM，可以直接下载 [Releases](https://github.com/mofeng-git/One-KVM/releases) 里的安装包，或使用上面的 Docker 镜像。
+
+自己编译时，先按设备和需要的文件选择构建方式。下面的命令都在仓库根目录执行。
+
+| 需要的文件 | 支持的架构 | 构建说明 |
+| --- | --- | --- |
+| Windows 可执行文件和插件 | x64、x86 | [用 Docker 或 Linux 生成 EXE](build/windows/README.md) |
+| Linux 可执行文件 | x86_64、ARM64、ARMv7 | [使用 cross 编译](build/cross/README.md) |
+| Debian / Ubuntu 安装包 | amd64、arm64、armhf | [打包 DEB](build/debian/README.md) |
+| Linux Docker 镜像 | amd64、arm64、arm/v7 | [选择精简版或完整版](build/README.md#docker) |
+| OpenWrt 安装包和插件 | x86_64、aarch64_generic、arm_cortex-a5_vfpv4 | [用 SDK 构建 APK](build/openwrt/README.md) |
+| 单独的 Linux 插件包 | x86_64、ARM64、ARMv7 | [生成 .onepkg 文件](build/cross/README.md#插件) |
+
+**改过网页后，记得先重新构建前端。** 主程序会把 `web/dist` 里的文件编进可执行文件。只重新编译 Rust，页面可能还是旧的。Windows 的 Docker 构建和 GitHub Actions 会自动完成这一步。
+
+```bash
+(cd web && npm ci && npm run build)
+```
+
+如果想让 GitHub 代为编译，参见[自动构建说明](build/README.md#github-actions)。
+
 ## 许可证
 
-One-KVM 在 LGPL-3.0 许可下发布。
+One-KVM 在 [AGPL-3.0-only](LICENSE) 许可下发布。
 
 ## 使用规范
 
@@ -85,24 +98,29 @@ One-KVM 在 LGPL-3.0 许可下发布。
 
 ## 赞助
 
-本项目得到以下赞助商的支持：
+[远方](https://runyf.cn/) 为长期赞助作者，如需要成品硬件套装也可以看看他的店铺（闲鱼用户名：小远技术店铺）。
 
-**文件存储服务：**
-- **[Huang1111公益计划](https://pan.huang1111.cn/s/mxkx3T1)** - 提供免登录下载服务
-
-**云服务商**
-
-- **[林枫云](https://www.dkdun.cn)** - 赞助了本项目服务器
-
-  <img  height="128" alt="林枫云" src="https://docs.one-kvm.cn/img/36076FEFF0898A80EBD5756D28F4076C.png" />
-
-  林枫云主营国内外地域的精品线路业务服务器、高主频游戏服务器和大带宽服务器。
-
-- **[贝塔网络](https://my.beita.cc/?ref=github_onekvm)** - 赞助了本项目服务器
-
-  <img height="128" alt="BTBT" src="https://github.com/user-attachments/assets/c442d5f5-d72f-4a07-b9f4-400a6a0c3f1e" />
-
-  远程电脑、消费级GPU服务器、独服物理机，全自动在线交付。
-
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <code>文件存储服务</code><br>
+      <a href="https://pan.huang1111.cn/s/mxkx3T1"><img src="https://docs.one-kvm.cn/img/huang1111.png" height="56" alt="Huang1111"></a><br>
+      <a href="https://pan.huang1111.cn/s/mxkx3T1"><strong>Huang1111公益计划</strong></a><br>
+      <sub>提供免登录下载服务</sub>
+    </td>
+    <td width="33%" valign="top">
+      <code>云服务商</code><br>
+      <a href="https://www.dkdun.cn"><img src="https://docs.one-kvm.cn/img/36076FEFF0898A80EBD5756D28F4076C.png" height="56" alt="林枫云"></a><br>
+      <a href="https://www.dkdun.cn"><strong>林枫云</strong></a><br>
+      <sub>主营国内外地域的精品线路业务服务器、高主频游戏服务器和大带宽服务器。</sub>
+    </td>
+    <td width="33%" valign="top">
+      <code>云服务商</code><br>
+      <a href="https://my.beita.cc/?ref=github_onekvm"><img src="https://docs.one-kvm.cn/img/btbt.png" height="56" alt="贝塔网络"></a><br>
+      <a href="https://my.beita.cc/?ref=github_onekvm"><strong>贝塔网络</strong></a><br>
+      <sub>远程电脑、消费级GPU服务器、独服物理机，全自动在线交付。</sub>
+    </td>
+  </tr>
+</table>
 
 如果您觉得 One-KVM 对您有所帮助，欢迎通过 **[为爱发电](https://afdian.com/a/silentwind)** 赞助我们。

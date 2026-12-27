@@ -207,15 +207,6 @@ export interface McpConfig {
 	requests_per_second: number;
 }
 
-export interface TtydConfig {
-	enabled: boolean;
-	shell: string;
-}
-
-export interface ExtensionsConfig {
-	ttyd: TtydConfig;
-}
-
 export interface RedfishConfig {
 	enabled: boolean;
 }
@@ -231,6 +222,100 @@ export interface UacConfig {
 	channels: number;
 }
 
+/**
+ * USB gadget functions (virtual media, network, audio) a target uses when
+ * its HID backend runs over USB OTG.
+ */
+export interface TargetUsbFunctions {
+	msd: boolean;
+	network: boolean;
+	audio: boolean;
+}
+
+/**
+ * Per-target HID settings: the driver and device chosen for this target plus
+ * the input options set from the console while it is active. The USB OTG
+ * gadget descriptor/functions and CH9329 chip identity stay controller-wide.
+ */
+export interface TargetHidConfig {
+	/** How keyboard and mouse reach this target. */
+	backend: HidBackend;
+	/**
+	 * CH9329 serial port. Should be a stable path such as
+	 * `/dev/serial/by-path/...`.
+	 */
+	ch9329_port: string;
+	ch9329_baudrate: number;
+	ch9329_hybrid_mouse: boolean;
+	mouse_absolute: boolean;
+	mouse_macos_drag: boolean;
+	jiggler: MouseJigglerConfig;
+	/** USB device controller for OTG-based backends. */
+	otg_udc?: string;
+	/** Bluetooth adapter, advertised name and paired host. */
+	bluetooth: BluetoothHidConfig;
+	/** USB OTG functions used with an OTG-based backend. */
+	usb_functions: TargetUsbFunctions;
+}
+
+export interface TargetAudioConfig {
+	enabled: boolean;
+	device: string;
+	quality: string;
+}
+
+export interface TargetWolConfig {
+	/** MAC address of the target, e.g. `aa:bb:cc:dd:ee:ff`. */
+	mac?: string;
+	/**
+	 * Network interface to send the magic packet from. Falls back to
+	 * `atx.wol_interface` when unset.
+	 */
+	interface?: string;
+}
+
+/**
+ * Per-target ATX settings: [`AtxConfig`] without the controller-wide
+ * Wake-on-LAN interface.
+ */
+export interface TargetAtxConfig {
+	enabled: boolean;
+	driver: AtxDriverType;
+	/** Relay device. Should be a stable path such as `/dev/serial/by-path/...`. */
+	device: string;
+	baud_rate: number;
+	power: AtxOutputBinding;
+	reset: AtxOutputBinding;
+	led: AtxInputBinding;
+	hdd: AtxInputBinding;
+}
+
+export interface TargetConfig {
+	id: string;
+	name: string;
+	/**
+	 * Video settings. `device` should be a stable path such as
+	 * `/dev/v4l/by-path/...` so it survives device renumbering.
+	 */
+	video: VideoConfig;
+	hid: TargetHidConfig;
+	/**
+	 * Audio settings. An empty `device` selects the sound card that belongs
+	 * to the same USB device as the video capture card.
+	 */
+	audio: TargetAudioConfig;
+	wol: TargetWolConfig;
+	/** Power control (ATX relays or GPIO) wired to this target. */
+	atx: TargetAtxConfig;
+}
+
+export interface TargetsConfig {
+	/** Targets in display order. */
+	items: TargetConfig[];
+	/** Id of the target whose settings are live in `video`, `hid` and `audio`. */
+	active_id?: string;
+}
+
 export interface AppConfig {
 	initialized: boolean;
 	auth: AuthConfig;
@@ -243,10 +328,11 @@ export interface AppConfig {
 	stream: StreamConfig;
 	web: WebConfig;
 	mcp: McpConfig;
-	extensions: ExtensionsConfig;
 	redfish: RedfishConfig;
 	watchdog: WatchdogConfig;
 	uac: UacConfig;
+	/** Additional target computers. `None` for a single-target controller. */
+	targets?: TargetsConfig;
 }
 
 /** Update for a single ATX output binding */
@@ -313,37 +399,6 @@ export interface Ch9329DescriptorState {
 	product_enabled: boolean;
 	serial_enabled: boolean;
 	config_mode_available: boolean;
-}
-
-export type ExtensionStatus = 
-	| { state: "unavailable", data?: undefined }
-	| { state: "stopped", data?: undefined }
-	| { state: "running", data: {
-	pid: number;
-}};
-
-export interface ExtensionInfo {
-	available: boolean;
-	status: ExtensionStatus;
-}
-
-export enum ExtensionId {
-	Ttyd = "ttyd",
-}
-
-export interface ExtensionLogs {
-	id: ExtensionId;
-	logs: string[];
-}
-
-export interface TtydInfo {
-	available: boolean;
-	status: ExtensionStatus;
-	config: TtydConfig;
-}
-
-export interface ExtensionsStatus {
-	ttyd: TtydInfo;
 }
 
 export interface MouseJigglerConfigUpdate {
@@ -518,9 +573,47 @@ export interface StreamConfigUpdate {
 	turn_password?: string;
 }
 
-export interface TtydConfigUpdate {
-	enabled?: boolean;
-	shell?: string;
+export interface TargetActivateResponse {
+	active: TargetConfig;
+	/** Non-fatal problems, e.g. audio disabled because no sound card was found. */
+	warnings: string[];
+}
+
+export interface TargetModeRequest {
+	enabled: boolean;
+}
+
+/** Create (`name` required) or update (all fields optional) a target. */
+export interface TargetRequest {
+	name?: string;
+	video?: VideoConfig;
+	hid?: TargetHidConfig;
+	audio?: TargetAudioConfig;
+	wol?: TargetWolConfig;
+	atx?: TargetAtxConfig;
+}
+
+export interface TargetView {
+	target: TargetConfig;
+	/** Kernel node of the capture device (`/dev/videoN`), `None` if missing. */
+	video_node?: string;
+	/** Kernel node of the CH9329 port (`/dev/ttyUSBn`), `None` if missing. */
+	serial_node?: string;
+	/** Kernel node of the ATX relay device, `None` if missing or unused. */
+	atx_node?: string;
+}
+
+export interface TargetWakeResponse {
+	mac_address: string;
+}
+
+export interface TargetsResponse {
+	/** Multi-target mode is on. */
+	enabled: boolean;
+	/** Active target, `None` in single-target mode. */
+	active_id?: string;
+	/** Empty in single-target mode. */
+	targets: TargetView[];
 }
 
 export interface VideoConfigUpdate {

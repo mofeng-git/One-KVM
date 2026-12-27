@@ -8,6 +8,10 @@ import UpdateSettingsCard from '@/components/UpdateSettingsCard.vue'
 import AccountSettings from '@/components/AccountSettings.vue'
 import WatchdogControl from '@/components/WatchdogControl.vue'
 import UsbDevicesCard from '@/components/UsbDevicesCard.vue'
+import TargetSettings from '@/components/TargetSettings.vue'
+import AtxBindingsForm from '@/components/AtxBindingsForm.vue'
+import TargetComputerSettings from '@/components/TargetComputerSettings.vue'
+import TargetModeControl from '@/components/TargetModeControl.vue'
 import DeviceDiagnosticsSettings from '@/components/DeviceDiagnosticsSettings.vue'
 import VideoSettings from '@/components/VideoSettings.vue'
 import SystemDeviceControls from '@/components/SystemDeviceControls.vue'
@@ -18,24 +22,21 @@ import ConsoleLayoutPreview from '@/components/ConsoleLayoutPreview.vue'
 import { ref, computed, onMounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { toast } from 'vue-sonner'
 import { useSystemStore } from '@/stores/system'
 import { useConfigStore } from '@/stores/config'
+import { useTargetsStore } from '@/stores/targets'
 import {
   configApi,
   otgNetworkApi,
   uacApi,
   hidApi,
   atxConfigApi,
-  extensionsApi,
   redfishConfigApi,
   systemApi,
   type WebConfig,
   type DeviceList,
 } from '@/api'
 import type {
-  ExtensionsStatus,
-  ExtensionStatus,
   AtxDriverType,
   ActiveLevel,
   AtxDevices,
@@ -97,6 +98,7 @@ import {
 } from '@/components/ui/dialog'
 import {
   ArrowLeft,
+  ArrowRight,
   FolderOpen,
   Puzzle,
   Monitor,
@@ -112,8 +114,6 @@ import {
   User,
   RefreshCw,
   Terminal,
-  Play,
-  Square,
   ChevronRight,
   Plus,
   Trash2,
@@ -129,6 +129,7 @@ import {
   PanelTop,
   PanelLeft,
   GalleryHorizontalEnd,
+  MonitorSmartphone,
 } from 'lucide-vue-next'
 
 const { t, te, locale } = useI18n()
@@ -136,6 +137,7 @@ const route = useRoute()
 const router = useRouter()
 const systemStore = useSystemStore()
 const configStore = useConfigStore()
+const targetsStore = useTargetsStore()
 const featureVisibility = useFeatureVisibility()
 const { theme, setTheme } = useTheme()
 const { consoleLayout, setConsoleLayout } = useConsoleLayout()
@@ -154,6 +156,11 @@ const otgSupported = computed(() => systemStore.platform?.otg.available === true
 const msdSupported = computed(() => systemStore.platform?.msd.available === true)
 
 const activeSection = ref<SettingsSectionId>('appearance')
+const targetId = computed(() =>
+  activeSection.value.startsWith('target-') ? activeSection.value.slice('target-'.length) : null)
+const selectedTarget = computed(() => targetId.value ? targetsStore.get(targetId.value) : null)
+const navSection = computed(() => targetId.value ? 'targets' : activeSection.value)
+const settingsPage = ref<HTMLElement | null>(null)
 const loading = ref(false)
 const saveError = ref('')
 const SETTINGS_SECTION_IDS = [
@@ -162,6 +169,7 @@ const SETTINGS_SECTION_IDS = [
   'network',
   'video',
   'hid',
+  'targets',
   'atx',
   'environment',
   'other',
@@ -172,7 +180,10 @@ const SETTINGS_SECTION_IDS = [
   'plugin-management',
   'about',
 ] as const
-type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number] | `plugin-menu-${string}`
+type SettingsSectionId =
+  | (typeof SETTINGS_SECTION_IDS)[number]
+  | `plugin-menu-${string}`
+  | `target-${string}`
 const SETTINGS_SECTION_ID_SET = new Set<string>(SETTINGS_SECTION_IDS)
 
 const pluginStore = usePluginPolling()
@@ -214,6 +225,7 @@ const navGroups = computed(() => [
     id: 'system',
     title: t('settings.system'),
     items: [
+      { id: 'targets', label: t('settings.targets'), icon: MonitorSmartphone },
       { id: 'video', label: t('settings.video'), icon: Monitor },
       { id: 'hid', label: t('settings.hid'), icon: Keyboard },
       { id: 'atx', label: t('settings.atx'), icon: Power },
@@ -240,9 +252,8 @@ const navGroups = computed(() => [
 ].map(group => ({ ...group, items: group.items.filter(item => {
   if (pluginSections.value.has(item.id)) return true
   if (item.id === 'mcp') return hasFeature('mcp')
-  if (item.id === 'ext-ttyd') return hasFeature('terminal')
   if (item.id === 'third-party-access') return hasFeature('redfish')
-  if (item.id === 'ext-remote-access') return false
+  if (item.id === 'ext-ttyd' || item.id === 'ext-remote-access') return false
   return true
 }) })).filter(group => group.items.length > 0))
 
@@ -250,7 +261,7 @@ const sectionMeta = computed(() => {
   const fallback = { icon: Info, title: t('settings.title'), description: '' }
   for (const group of navGroups.value) {
     for (const item of group.items) {
-      if (item.id === activeSection.value) {
+      if (item.id === navSection.value) {
         const subtitleKey = `settings.${sectionSubtitleKey(item.id)}`
         return {
           icon: item.icon,
@@ -277,15 +288,16 @@ function sectionSubtitleKey(id: string): string {
 }
 
 function isSettingsSectionId(value: string): value is SettingsSectionId {
-  return SETTINGS_SECTION_ID_SET.has(value) || /^plugin-menu-[a-z][a-z0-9_-]{0,63}$/.test(value)
+  return SETTINGS_SECTION_ID_SET.has(value)
+    || /^plugin-menu-[a-z][a-z0-9_-]{0,63}$/.test(value)
+    || /^target-[a-z0-9]{1,32}$/.test(value)
 }
 
 function selectSection(id: string) {
   if (!isSettingsSectionId(id)) return
   if (activeSection.value === id) return
-  activeSection.value = id
+  // Wait for navigation guards before unmounting a computer with unsaved edits.
   void router.replace({ query: { ...route.query, tab: id } })
-  void loadSectionData(id)
 }
 
 function normalizeSettingsSection(value: unknown): SettingsSectionId | null {
@@ -293,10 +305,15 @@ function normalizeSettingsSection(value: unknown): SettingsSectionId | null {
   if (value === 'access-control') return 'account'
   if (value === 'redfish') return 'third-party-access'
   if (value === 'msd') return 'hid'
+  if (value === 'mode') return 'targets'
   return isSettingsSectionId(value) ? value : null
 }
 
 function ensureVisibleSection() {
+  if (targetId.value && targetsStore.loaded && (!targetsStore.enabled || !selectedTarget.value)) {
+    selectSection('targets')
+    return
+  }
   if (pluginStore.loaded
       && (activeSection.value === 'ext-remote-access' || activeSection.value.startsWith('plugin-menu-'))
       && !pluginSections.value.has(activeSection.value)) {
@@ -323,10 +340,9 @@ async function loadSectionData(section: SettingsSectionId) {
       return
     case 'environment':
       return
-    case 'other':
+    case 'targets':
       return
-    case 'ext-ttyd':
-      await loadExtensions()
+    case 'other':
       return
     case 'third-party-access':
       await Promise.all([
@@ -341,20 +357,11 @@ async function loadSectionData(section: SettingsSectionId) {
   }
 }
 
-const extensions = ref<ExtensionsStatus | null>(null)
-const extensionsLoading = ref(false)
-const extensionLogs = ref<Record<string, string[]>>({
-  ttyd: [],
-})
-const showLogs = ref<Record<string, boolean>>({
-  ttyd: false,
-})
-
 const showTerminalDialog = ref(false)
-
-const extConfig = ref({
-  ttyd: { enabled: false, shell: '/bin/bash' },
-})
+const terminalRunning = computed(() => pluginStore.installed.some(
+  plugin => plugin.manifest.id === 'ttyd' && plugin.runtime.phase === 'running' && !plugin.runtime.error,
+))
+watch(terminalRunning, running => { if (!running) showTerminalDialog.value = false })
 
 const { copy: clipboardCopy } = useClipboard()
 const webServerConfig = ref<WebConfig>({
@@ -726,18 +733,6 @@ const ch9329ReservedSerialDevice = computed(() => {
   return config.value.hid_serial_device.trim()
 })
 
-const atxDriverOptions = computed(() => {
-  const options = [
-    { value: 'none' as AtxDriverType, label: t('settings.atxDriverNone') },
-    { value: 'gpio' as AtxDriverType, label: t('settings.atxDriverGpio') },
-    { value: 'usbrelay' as AtxDriverType, label: t('settings.atxDriverUsbRelay') },
-    { value: 'serial' as AtxDriverType, label: t('settings.atxDriverSerial') },
-  ]
-  return isWindows.value
-    ? options.filter((option) => ['none', 'serial'].includes(option.value))
-    : options
-})
-
 const hidSaveScope = ref<'features' | 'identity'>('features')
 async function saveHidSettings(scope: 'features' | 'identity' = 'features') {
   if (loading.value) return
@@ -956,89 +951,6 @@ async function loadHidDeviceOptions() {
   await Promise.all([loadDeviceConfig(), loadOtgNetworkInterfaces()])
 }
 
-async function loadExtensions(only?: ExtensionConfigId) {
-  extensionsLoading.value = true
-  try {
-    extensions.value = await extensionsApi.getAll()
-    if (extensions.value) {
-      const ttyd = extensions.value.ttyd.config
-      if (!only || only === 'ttyd')
-        extConfig.value.ttyd = {
-          enabled: ttyd.enabled,
-          shell: ttyd.shell,
-        }
-    }
-  } catch {
-  } finally {
-    extensionsLoading.value = false
-  }
-}
-
-type ExtensionConfigId = 'ttyd'
-
-const extensionBusy = ref<Record<ExtensionConfigId, boolean>>({
-  ttyd: false,
-})
-async function startExtension(id: ExtensionConfigId) {
-  if (extensionBusy.value[id]) return
-
-  extensionBusy.value[id] = true
-  try {
-    await persistExtensionConfig()
-    await extensionsApi.start(id)
-    await loadExtensions(id)
-  } catch {
-  } finally {
-    extensionBusy.value[id] = false
-  }
-}
-
-async function stopExtension(id: ExtensionConfigId) {
-  if (extensionBusy.value[id]) return
-  extensionBusy.value[id] = true
-  try {
-    await extensionsApi.stop(id)
-    await loadExtensions(id)
-  } catch {
-  } finally {
-    extensionBusy.value[id] = false
-  }
-}
-
-async function refreshExtensionLogs(id: ExtensionConfigId) {
-  try {
-    const result = await extensionsApi.logs(id, 100)
-    extensionLogs.value[id] = result.logs
-  } catch {}
-}
-
-async function persistExtensionConfig() {
-  await extensionsApi.updateTtyd(extConfig.value.ttyd)
-}
-
-async function saveExtensionConfig(id: ExtensionConfigId) {
-  if (extensionBusy.value[id]) return
-  loading.value = true
-  extensionBusy.value[id] = true
-  try {
-    await persistExtensionConfig()
-    await loadExtensions(id)
-    toast.success(t('settingsUi.saveDone'))
-  } catch {
-  } finally {
-    extensionBusy.value[id] = false
-    loading.value = false
-  }
-}
-
-function isExtRunning(status: ExtensionStatus | undefined): boolean {
-  return status?.state === 'running'
-}
-
-function openTerminal() {
-  showTerminalDialog.value = true
-}
-
 async function loadAtxConfig() {
   try {
     const config = await configStore.refreshAtx()
@@ -1135,29 +1047,6 @@ async function saveWolSettings() {
   } finally {
     wolSaving.value = false
   }
-}
-
-function getAtxDevicesForDriver(driver: string): string[] {
-  if (driver === 'gpio') {
-    return atxDevices.value.gpio_chips
-  } else if (driver === 'serial') {
-    return atxDevices.value.serial_ports
-  } else if (driver === 'usbrelay') {
-    return atxDevices.value.usb_relays
-  }
-  return []
-}
-
-function isAtxSerialDeviceReserved(device: string): boolean {
-  const reserved = ch9329ReservedSerialDevice.value
-  return !!reserved && device === reserved
-}
-
-function formatAtxDeviceLabel(driver: string, device: string): string {
-  if (driver === 'serial' && isAtxSerialDeviceReserved(device)) {
-    return `${device} (CH9329 in use)`
-  }
-  return device
 }
 
 function clearAtxSerialDeviceConflicts() {
@@ -1417,7 +1306,10 @@ onMounted(async () => {
     activeSection.value = initialSection
   }
 
-  await systemStore.fetchSystemInfo()
+  await Promise.all([
+    systemStore.fetchSystemInfo(),
+    targetsStore.load().catch(() => {}),
+  ])
   ensureVisibleSection()
   await loadSectionData(activeSection.value)
 
@@ -1426,6 +1318,7 @@ onMounted(async () => {
 watch(
   () => config.value.hid_backend,
   () => {
+    void targetsStore.load().catch(() => {})
     if (usesCh9329(config.value.hid_backend)) {
       void loadCh9329Descriptor()
     } else {
@@ -1448,19 +1341,37 @@ watch(
   (tab) => {
     const section = normalizeSettingsSection(tab)
     if (section && activeSection.value !== section) {
-      selectSection(section)
+      activeSection.value = section
+      void loadSectionData(section)
     }
   },
 )
 
-watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSection)
+watch([
+  () => pluginStore.loaded,
+  pluginSections,
+  activeSection,
+  () => targetsStore.loaded,
+  () => targetsStore.enabled,
+  selectedTarget,
+], ensureVisibleSection)
+
+watch(navSection, (section, _, onCleanup) => {
+  if (section !== 'targets') return
+  onCleanup(targetsStore.listen())
+  void targetsStore.load().catch(() => {})
+})
+
+watch(targetId, () => {
+  settingsPage.value?.parentElement?.scrollTo({ top: 0 })
+}, { flush: 'post' })
 </script>
 
 <template>
   <AppLayout>
     <SidebarProvider
       class="settings-layout h-full min-h-0 overflow-hidden"
-      :style="{ '--sidebar-width': '14rem' }"
+      :style="{ '--sidebar-width': locale === 'en-US' ? '16rem' : '14rem' }"
     >
       <Sidebar
         class="top-10 h-[calc(100dvh-2.5rem)] sm:top-14 sm:h-[calc(100dvh-3.5rem)]"
@@ -1475,7 +1386,7 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
             <SidebarMenu>
               <SidebarMenuItem v-for="item in group.items" :key="item.id">
                 <SidebarMenuButton
-                  :is-active="activeSection === item.id"
+                  :is-active="navSection === item.id"
                   :tooltip="item.label"
                   class="h-8 px-3 text-foreground data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=true]:shadow-sm data-[active=true]:hover:bg-primary data-[active=true]:hover:text-primary-foreground"
                   @click="selectSection(item.id)"
@@ -1530,9 +1441,10 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
             <h1 class="text-sm sm:text-base font-semibold truncate">{{ sectionMeta.title }}</h1>
           </div>
         </div>
-        <div class="settings-page" :data-section="activeSection">
+        <div ref="settingsPage" class="settings-page" :data-section="navSection">
           <!-- Section Header -->
-          <header class="settings-section-heading">
+          <header v-if="!selectedTarget" class="settings-section-heading"
+            :class="{ 'hidden md:block': activeSection === 'targets' }">
             <div class="flex items-center gap-2.5">
               <component :is="sectionMeta.icon" class="size-5 text-muted-foreground" />
               <h1 class="text-xl font-semibold tracking-tight">{{ sectionMeta.title }}</h1>
@@ -1544,6 +1456,9 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <div v-if="activePlugins.length" class="settings-section-services">
             <PluginCard v-for="plugin in activePlugins" :key="plugin.manifest.id" :plugin="plugin" />
+            <Button v-if="activeSection === 'ext-ttyd' && terminalRunning" size="sm" @click="showTerminalDialog = true">
+              <Terminal class="size-4 mr-1" />{{ t('extensions.ttyd.open') }}
+            </Button>
           </div>
 
           <!-- Appearance Section -->
@@ -1679,8 +1594,18 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <!-- HID Section -->
           <div v-show="activeSection === 'hid'" class="space-y-4">
+            <Alert v-if="targetsStore.enabled">
+              <MonitorSmartphone class="size-4" />
+              <AlertDescription class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <span class="basis-80 grow">{{ t('targets.perComputerHid') }}</span>
+                <button class="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                  @click="selectSection('targets')">
+                  {{ t('targets.openManagement') }}<ArrowRight class="size-4" />
+                </button>
+              </AlertDescription>
+            </Alert>
             <HidDeviceSettings
-              v-if="activeSection === 'hid'"
+              v-if="activeSection === 'hid' && !targetsStore.enabled"
               :active="activeSection === 'hid'"
               :dirty="hidFeaturesDirty"
               @applied="loadHidConfig"
@@ -2118,6 +2043,15 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <DeviceDiagnosticsSettings :active="activeSection === 'environment'" :hid-backend="config.hid_backend" />
 
+          <div v-if="navSection === 'targets'" class="space-y-4">
+            <TargetComputerSettings v-if="selectedTarget"
+              :key="selectedTarget.target.id" :target-id="selectedTarget.target.id" @back="selectSection('targets')" />
+            <template v-else>
+              <TargetModeControl />
+              <TargetSettings v-if="targetsStore.enabled" @open="(id) => selectSection(`target-${id}`)" />
+            </template>
+          </div>
+
           <div v-show="activeSection === 'other'" class="space-y-4">
             <SystemDeviceControls />
             <WatchdogControl :active="activeSection === 'other'" />
@@ -2511,7 +2445,17 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
 
           <!-- ATX Section -->
           <div v-show="activeSection === 'atx'" class="space-y-4">
-            <Card>
+            <Alert v-if="targetsStore.enabled">
+              <MonitorSmartphone class="size-4" />
+              <AlertDescription class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <span class="basis-80 grow">{{ t('targets.perComputerAtx') }}</span>
+                <button class="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                  @click="selectSection('targets')">
+                  {{ t('targets.openManagement') }}<ArrowRight class="size-4" />
+                </button>
+              </AlertDescription>
+            </Alert>
+            <Card v-if="!targetsStore.enabled">
               <CardHeader class="settings-card-heading"
                 ><CardTitle :help="t('settingsUi.featuresHelp')">{{
                   t('settings.atxPowerManagement')
@@ -2543,353 +2487,12 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
                 </div></CardHeader
               >
               <CardContent class="space-y-4">
-                <div class="settings-field-list flex items-center justify-between gap-3">
-                  <div class="settings-field flex min-w-0 flex-1 items-center gap-3">
-                    <Label for="atx-driver" class="shrink-0">{{ t('settings.atxDriver') }}</Label>
-                    <Select v-model="atxConfig.driver">
-                      <SelectTrigger id="atx-driver" class="w-full max-w-xs"
-                        ><SelectValue
-                      /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem
-                          v-for="option in atxDriverOptions"
-                          :key="option.value"
-                          :value="option.value"
-                          >{{ option.label }}</SelectItem
-                        >
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                <div
-                  v-if="['usbrelay', 'serial'].includes(atxConfig.driver)"
-                  class="settings-field-list grid gap-4 sm:grid-cols-2"
-                >
-                  <div
-                    v-if="['usbrelay', 'serial'].includes(atxConfig.driver)"
-                    class="settings-field space-y-2"
-                  >
-                    <Label for="atx-device">{{ t('settings.atxDevice') }}</Label>
-                    <Select
-                      :model-value="atxConfig.device"
-                      @update:model-value="
-                        (value) =>
-                          (atxConfig.device = value === EMPTY_SELECT_VALUE ? '' : String(value))
-                      "
-                    >
-                      <SelectTrigger id="atx-device" class="w-full"
-                        ><SelectValue :placeholder="t('settings.selectDevice')"
-                      /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                          t('settings.selectDevice')
-                        }}</SelectItem>
-                        <SelectItem
-                          v-for="dev in getAtxDevicesForDriver(atxConfig.driver)"
-                          :key="dev"
-                          :value="dev"
-                          :disabled="
-                            atxConfig.driver === 'serial' && isAtxSerialDeviceReserved(dev)
-                          "
-                        >
-                          {{ formatAtxDeviceLabel(atxConfig.driver, dev) }}
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div v-if="atxConfig.driver === 'serial'" class="settings-field space-y-2">
-                    <Label for="atx-baudrate">{{ t('settings.baudRate') }}</Label>
-                    <Select
-                      :model-value="atxConfig.baud_rate"
-                      @update:model-value="(value) => (atxConfig.baud_rate = Number(value))"
-                    >
-                      <SelectTrigger id="atx-baudrate" class="w-full"
-                        ><SelectValue
-                      /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem
-                          v-for="baud in [9600, 19200, 38400, 57600, 115200]"
-                          :key="baud"
-                          :value="baud"
-                          >{{ baud }}</SelectItem
-                        >
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                <template v-if="atxConfig.driver === 'gpio'">
-                  <Separator />
-                  <div class="settings-compare-grid">
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxPowerButton') }}</Label>
-                      <div class="settings-field-list grid gap-3 sm:grid-cols-3">
-                        <div class="settings-field space-y-2">
-                          <Label for="power-device">{{ t('settings.atxGpioChip') }}</Label>
-                          <Select
-                            :model-value="atxConfig.power.device"
-                            @update:model-value="
-                              (value) =>
-                                (atxConfig.power.device =
-                                  value === EMPTY_SELECT_VALUE ? '' : String(value))
-                            "
-                          >
-                            <SelectTrigger id="power-device" class="w-full"
-                              ><SelectValue :placeholder="t('settings.atxDriverNone')"
-                            /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                                t('settings.atxDriverNone')
-                              }}</SelectItem>
-                              <SelectItem
-                                v-for="dev in atxDevices.gpio_chips"
-                                :key="dev"
-                                :value="dev"
-                                >{{ dev }}</SelectItem
-                              >
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="power-pin">{{ t('settings.atxPin') }}</Label>
-                          <Input
-                            id="power-pin"
-                            type="number"
-                            v-model.number="atxConfig.power.pin"
-                            min="0"
-                            :disabled="!atxConfig.power.device"
-                          />
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="power-active-level">{{ t('settings.atxActiveLevel') }}</Label>
-                          <Select
-                            v-model="atxConfig.power.active_level"
-                            :disabled="!atxConfig.power.device"
-                          >
-                            <SelectTrigger id="power-active-level" class="w-full"
-                              ><SelectValue
-                            /></SelectTrigger>
-                            <SelectContent
-                              ><SelectItem value="high">{{ t('settings.atxLevelHigh') }}</SelectItem
-                              ><SelectItem value="low">{{
-                                t('settings.atxLevelLow')
-                              }}</SelectItem></SelectContent
-                            >
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxResetButton') }}</Label>
-                      <div class="settings-field-list grid gap-3 sm:grid-cols-3">
-                        <div class="settings-field space-y-2">
-                          <Label for="reset-device">{{ t('settings.atxGpioChip') }}</Label>
-                          <Select
-                            :model-value="atxConfig.reset.device"
-                            @update:model-value="
-                              (value) =>
-                                (atxConfig.reset.device =
-                                  value === EMPTY_SELECT_VALUE ? '' : String(value))
-                            "
-                          >
-                            <SelectTrigger id="reset-device" class="w-full"
-                              ><SelectValue :placeholder="t('settings.atxDriverNone')"
-                            /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                                t('settings.atxDriverNone')
-                              }}</SelectItem>
-                              <SelectItem
-                                v-for="dev in atxDevices.gpio_chips"
-                                :key="dev"
-                                :value="dev"
-                                >{{ dev }}</SelectItem
-                              >
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="reset-pin">{{ t('settings.atxPin') }}</Label>
-                          <Input
-                            id="reset-pin"
-                            type="number"
-                            v-model.number="atxConfig.reset.pin"
-                            min="0"
-                            :disabled="!atxConfig.reset.device"
-                          />
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="reset-active-level">{{ t('settings.atxActiveLevel') }}</Label>
-                          <Select
-                            v-model="atxConfig.reset.active_level"
-                            :disabled="!atxConfig.reset.device"
-                          >
-                            <SelectTrigger id="reset-active-level" class="w-full"
-                              ><SelectValue
-                            /></SelectTrigger>
-                            <SelectContent
-                              ><SelectItem value="high">{{ t('settings.atxLevelHigh') }}</SelectItem
-                              ><SelectItem value="low">{{
-                                t('settings.atxLevelLow')
-                              }}</SelectItem></SelectContent
-                            >
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxLedSensing') }}</Label>
-                      <div class="settings-field-list grid gap-3 sm:grid-cols-3">
-                        <div class="settings-field space-y-2">
-                          <Label for="led-device">{{ t('settings.atxGpioChip') }}</Label>
-                          <Select
-                            :model-value="atxConfig.led.device"
-                            @update:model-value="
-                              (value) =>
-                                (atxConfig.led.device =
-                                  value === EMPTY_SELECT_VALUE ? '' : String(value))
-                            "
-                          >
-                            <SelectTrigger id="led-device" class="w-full"
-                              ><SelectValue :placeholder="t('settings.atxDriverNone')"
-                            /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                                t('settings.atxDriverNone')
-                              }}</SelectItem>
-                              <SelectItem
-                                v-for="dev in atxDevices.gpio_chips"
-                                :key="dev"
-                                :value="dev"
-                                >{{ dev }}</SelectItem
-                              >
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="led-pin">{{ t('settings.atxPin') }}</Label>
-                          <Input
-                            id="led-pin"
-                            type="number"
-                            v-model.number="atxConfig.led.pin"
-                            min="0"
-                            :disabled="!atxConfig.led.device"
-                          />
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="led-active-level">{{ t('settings.atxActiveLevel') }}</Label>
-                          <Select
-                            v-model="atxConfig.led.active_level"
-                            :disabled="!atxConfig.led.device"
-                          >
-                            <SelectTrigger id="led-active-level" class="w-full"
-                              ><SelectValue
-                            /></SelectTrigger>
-                            <SelectContent
-                              ><SelectItem value="high">{{ t('settings.atxLevelHigh') }}</SelectItem
-                              ><SelectItem value="low">{{
-                                t('settings.atxLevelLow')
-                              }}</SelectItem></SelectContent
-                            >
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxHddSensing') }}</Label>
-                      <div class="settings-field-list grid gap-3 sm:grid-cols-3">
-                        <div class="settings-field space-y-2">
-                          <Label for="hdd-device">{{ t('settings.atxGpioChip') }}</Label>
-                          <Select
-                            :model-value="atxConfig.hdd.device"
-                            @update:model-value="
-                              (value) =>
-                                (atxConfig.hdd.device =
-                                  value === EMPTY_SELECT_VALUE ? '' : String(value))
-                            "
-                          >
-                            <SelectTrigger id="hdd-device" class="w-full"
-                              ><SelectValue :placeholder="t('settings.atxDriverNone')"
-                            /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem :value="EMPTY_SELECT_VALUE">{{
-                                t('settings.atxDriverNone')
-                              }}</SelectItem>
-                              <SelectItem
-                                v-for="dev in atxDevices.gpio_chips"
-                                :key="dev"
-                                :value="dev"
-                                >{{ dev }}</SelectItem
-                              >
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="hdd-pin">{{ t('settings.atxPin') }}</Label>
-                          <Input
-                            id="hdd-pin"
-                            type="number"
-                            v-model.number="atxConfig.hdd.pin"
-                            min="0"
-                            :disabled="!atxConfig.hdd.device"
-                          />
-                        </div>
-                        <div class="settings-field space-y-2">
-                          <Label for="hdd-active-level">{{ t('settings.atxActiveLevel') }}</Label>
-                          <Select
-                            v-model="atxConfig.hdd.active_level"
-                            :disabled="!atxConfig.hdd.device"
-                          >
-                            <SelectTrigger id="hdd-active-level" class="w-full"
-                              ><SelectValue
-                            /></SelectTrigger>
-                            <SelectContent
-                              ><SelectItem value="high">{{ t('settings.atxLevelHigh') }}</SelectItem
-                              ><SelectItem value="low">{{
-                                t('settings.atxLevelLow')
-                              }}</SelectItem></SelectContent
-                            >
-                          </Select>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </template>
-
-                <template v-else-if="['usbrelay', 'serial'].includes(atxConfig.driver)">
-                  <Separator />
-                  <div class="settings-compare-grid">
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxPowerButton') }}</Label>
-                      <div class="settings-field space-y-2">
-                        <Label for="power-channel">{{ t('settings.atxChannel') }}</Label>
-                        <Input
-                          id="power-channel"
-                          type="number"
-                          v-model.number="atxConfig.power.pin"
-                          min="1"
-                        />
-                      </div>
-                    </div>
-
-                    <div class="settings-gpio-group space-y-4">
-                      <Label>{{ t('settings.atxResetButton') }}</Label>
-                      <div class="settings-field space-y-2">
-                        <Label for="reset-channel">{{ t('settings.atxChannel') }}</Label>
-                        <Input
-                          id="reset-channel"
-                          type="number"
-                          v-model.number="atxConfig.reset.pin"
-                          min="1"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </template>
+                <AtxBindingsForm
+                  v-model="atxConfig"
+                  :devices="atxDevices"
+                  :reserved-serial="ch9329ReservedSerialDevice"
+                  :windows="isWindows"
+                />
               </CardContent>
             </Card>
 
@@ -2925,138 +2528,6 @@ watch([() => pluginStore.loaded, pluginSections, activeSection], ensureVisibleSe
                     :placeholder="t('settings.atxWolInterfacePlaceholder')"
                   />
                 </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <!-- ttyd Section -->
-          <div v-show="activeSection === 'ext-ttyd'" class="space-y-4">
-            <Card>
-              <CardHeader class="settings-card-heading"
-                ><CardTitle :help="t('extensions.ttyd.desc')">{{
-                  t('extensions.ttyd.title')
-                }}</CardTitle>
-                <div class="settings-card-actions">
-                  <div class="settings-service-actions" v-if="extensions?.ttyd?.available">
-                    <Button
-                      variant="outline"
-                      :aria-label="t('extensions.start') + ' ' + t('extensions.ttyd.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        isExtRunning(extensions?.ttyd?.status) ||
-                        extensionBusy.ttyd
-                      "
-                      size="sm"
-                      @click="startExtension('ttyd')"
-                    >
-                      <Play class="size-4 mr-1" />
-                      {{ t('extensions.start') }}
-                    </Button>
-                    <Button
-                      :aria-label="t('extensions.stop') + ' ' + t('extensions.ttyd.title')"
-                      :disabled="
-                        extensionsLoading ||
-                        !isExtRunning(extensions?.ttyd?.status) ||
-                        extensionBusy.ttyd
-                      "
-                      size="sm"
-                      variant="outline"
-                      @click="stopExtension('ttyd')"
-                    >
-                      <Square class="size-4 mr-1" />
-                      {{ t('extensions.stop') }}
-                    </Button>
-                  </div>
-                  <div class="settings-save-action" v-if="extensions?.ttyd?.available">
-                    <Button
-                      :disabled="
-                        loading || isExtRunning(extensions?.ttyd?.status) || extensionBusy.ttyd
-                      "
-                      @click="saveExtensionConfig('ttyd')"
-                    >
-                      <Loader2 v-if="extensionBusy.ttyd" class="size-4 mr-2 animate-spin" /><Save v-else class="size-4 mr-2" />{{ t('common.save') }}
-                    </Button>
-                  </div>
-                </div></CardHeader
-              >
-              <CardContent class="space-y-4">
-                <div
-                  v-if="!extensions?.ttyd?.available"
-                  class="text-sm text-muted-foreground bg-muted p-3 rounded-md"
-                >
-                  {{
-                    t('extensions.binaryNotFound', {
-                      path: isWindows ? 'ttyd.win32.exe' : '/usr/bin/ttyd',
-                    })
-                  }}
-                </div>
-                <template v-else>
-                  <!-- Status and controls -->
-                  <div v-if="isExtRunning(extensions?.ttyd?.status)" class="settings-inline-actions">
-                    <Button
-                      v-if="isExtRunning(extensions?.ttyd?.status)"
-                      size="sm"
-                      variant="default"
-                      @click="openTerminal"
-                    >
-                      <Terminal class="size-4 mr-1" />
-                      {{ t('extensions.ttyd.open') }}
-                    </Button>
-                  </div>
-                  <!-- Config -->
-                  <div class="settings-field-list grid gap-4">
-                    <div class="settings-toggle flex items-center justify-between">
-                      <Label>{{ t('extensions.autoStart') }}</Label>
-                      <Switch
-                        v-model="extConfig.ttyd.enabled"
-                        :disabled="isExtRunning(extensions?.ttyd?.status)"
-                      />
-                    </div>
-                    <div class="settings-field grid gap-2 sm:grid-cols-4 sm:items-center">
-                      <Label class="sm:text-right">{{ t('extensions.ttyd.shell') }}</Label>
-                      <Input
-                        v-model="extConfig.ttyd.shell"
-                        class="sm:col-span-3"
-                        :placeholder="isWindows ? 'cmd' : '/bin/bash'"
-                        :disabled="isExtRunning(extensions?.ttyd?.status)"
-                      />
-                    </div>
-                  </div>
-                  <!-- Logs -->
-                  <div class="space-y-2">
-                    <Collapsible
-                      v-model:open="showLogs.ttyd"
-                      @update:open="(open) => open && refreshExtensionLogs('ttyd')"
-                    >
-                      <CollapsibleTrigger as-child
-                        ><Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          class="gap-2 text-muted-foreground"
-                          ><ChevronRight
-                            :class="[
-                              'size-4 transition-transform',
-                              showLogs.ttyd ? 'rotate-90' : '',
-                            ]"
-                          />{{ t('extensions.viewLogs') }}</Button
-                        ></CollapsibleTrigger
-                      >
-                      <CollapsibleContent class="space-y-2 pt-2">
-                        <pre
-                          class="p-3 bg-muted rounded-md text-xs max-h-48 overflow-auto font-mono"
-                          >{{
-                            (extensionLogs.ttyd || []).join('\n') || t('extensions.noLogs')
-                          }}</pre
-                        >
-                        <Button variant="ghost" size="sm" @click="refreshExtensionLogs('ttyd')">
-                          <RefreshCw class="size-3 mr-1" />
-                          {{ t('common.refresh') }}
-                        </Button>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </div>
-                </template>
               </CardContent>
             </Card>
           </div>

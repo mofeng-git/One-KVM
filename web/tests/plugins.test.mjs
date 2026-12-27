@@ -13,6 +13,7 @@ const { pluginText, pluginMenuId, pluginSettingsSection, pluginMenuLabel } = con
 test('first-party manifests use their intended destinations and localize display text', () => {
   const destinations = {
     vnc: 'third-party-access',
+    ttyd: 'ext-ttyd',
     rtsp: 'third-party-access',
     rustdesk: 'third-party-access',
     easytier: 'ext-remote-access',
@@ -20,6 +21,7 @@ test('first-party manifests use their intended destinations and localize display
     frpc: 'ext-remote-access',
     gostc: 'ext-remote-access',
     airferry: undefined,
+    pxe: 'plugin-menu-pxe',
   }
   for (const [id, expected] of Object.entries(destinations)) {
     const manifest = JSON.parse(readFileSync(new URL(`../../plugins/${id}/manifest.json`, import.meta.url)))

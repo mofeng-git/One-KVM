@@ -19,15 +19,11 @@ use tokio_tungstenite::tungstenite::{
 };
 
 use crate::error::AppError;
-#[cfg(unix)]
-use crate::extensions::TTYD_SOCKET_PATH;
-#[cfg(windows)]
-use crate::extensions::TTYD_TCP_ADDR;
 use crate::state::AppState;
 
 pub async fn terminal_ws(
     axum::Extension(auth): axum::Extension<crate::auth::Session>,
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     OriginalUri(original_uri): OriginalUri,
     ws: WebSocketUpgrade,
 ) -> Response {
@@ -37,12 +33,18 @@ pub async fn terminal_ws(
         .unwrap_or_default();
 
     // ttyd expects the `tty` WebSocket subprotocol
-    ws.protocols(["tty"])
-        .on_upgrade(move |socket| async move { auth.run_until_ended(handle_terminal_websocket(socket, query_string)).await })
+    ws.protocols(["tty"]).on_upgrade(move |socket| async move {
+        auth.run_until_ended(handle_terminal_websocket(socket, query_string, state))
+            .await
+    })
 }
 
-async fn handle_terminal_websocket(client_ws: WebSocket, query_string: String) {
-    let ttyd_stream = match connect_ttyd().await {
+async fn handle_terminal_websocket(
+    client_ws: WebSocket,
+    query_string: String,
+    state: Arc<AppState>,
+) {
+    let ttyd_stream = match connect_ttyd(&state).await {
         Ok(s) => s,
         Err(e) => {
             tracing::error!("Failed to connect to ttyd: {}", e);
@@ -122,13 +124,13 @@ async fn handle_terminal_websocket(client_ws: WebSocket, query_string: String) {
 }
 
 pub async fn terminal_proxy(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     path: Option<Path<String>>,
     req: Request<Body>,
 ) -> Result<Response, AppError> {
     let path_str = path.map(|p| p.0).unwrap_or_default();
 
-    let mut ttyd_stream = connect_ttyd()
+    let mut ttyd_stream = connect_ttyd(&state)
         .await
         .map_err(|e| AppError::ServiceUnavailable(format!("ttyd not running: {}", e)))?;
 
@@ -219,13 +221,14 @@ pub async fn terminal_proxy(
 }
 
 #[cfg(unix)]
-async fn connect_ttyd() -> std::io::Result<UnixStream> {
-    UnixStream::connect(TTYD_SOCKET_PATH).await
+async fn connect_ttyd(state: &AppState) -> std::io::Result<UnixStream> {
+    UnixStream::connect(state.plugins.terminal_socket().await?).await
 }
 
 #[cfg(windows)]
-async fn connect_ttyd() -> std::io::Result<TcpStream> {
-    TcpStream::connect(TTYD_TCP_ADDR).await
+async fn connect_ttyd(state: &AppState) -> std::io::Result<TcpStream> {
+    state.plugins.terminal_socket().await?;
+    TcpStream::connect("127.0.0.1:7681").await
 }
 
 pub async fn terminal_index(

@@ -1,14 +1,13 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-pub use crate::extensions::ExtensionsConfig;
-
 mod atx;
 mod common;
 mod hid;
 mod mcp;
 mod otg_network;
 mod stream;
+mod targets;
 mod uac;
 mod watchdog;
 mod web;
@@ -19,6 +18,7 @@ pub use hid::*;
 pub use mcp::*;
 pub use otg_network::*;
 pub use stream::*;
+pub use targets::*;
 pub use uac::*;
 pub use watchdog::*;
 pub use web::*;
@@ -39,10 +39,12 @@ pub struct AppConfig {
     pub stream: StreamConfig,
     pub web: WebConfig,
     pub mcp: McpConfig,
-    pub extensions: ExtensionsConfig,
     pub redfish: RedfishConfig,
     pub watchdog: WatchdogConfig,
     pub uac: UacConfig,
+    /// Additional target computers. `None` for a single-target controller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub targets: Option<TargetsConfig>,
 }
 
 impl AppConfig {
@@ -57,6 +59,7 @@ impl AppConfig {
         }
         self.atx.normalize();
         self.mcp.requests_per_second = self.mcp.requests_per_second.clamp(1, 100);
+        normalize_targets(&mut self.targets);
     }
 
     pub fn apply_platform_defaults(&mut self) {
@@ -68,6 +71,27 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_target_config_does_not_serialize_targets() {
+        let value = serde_json::to_value(AppConfig::default()).unwrap();
+        assert!(value.get("targets").is_none());
+
+        let legacy = serde_json::to_string(&AppConfig::default()).unwrap();
+        let config: AppConfig = serde_json::from_str(&legacy).unwrap();
+        assert!(config.targets.is_none());
+        assert_eq!(serde_json::to_string(&config).unwrap(), legacy);
+    }
+
+    #[test]
+    fn enforce_invariants_drops_empty_targets() {
+        let mut config = AppConfig {
+            targets: Some(TargetsConfig::default()),
+            ..Default::default()
+        };
+        config.enforce_invariants();
+        assert!(config.targets.is_none());
+    }
 
     #[test]
     fn missing_watchdog_config_defaults_to_disabled() {

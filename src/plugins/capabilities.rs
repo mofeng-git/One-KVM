@@ -105,6 +105,8 @@ impl Capabilities {
             .route("/v1/hid/mouse", post(mouse))
             .route("/v1/hid/reset", post(reset))
             .route("/v1/events", get(events))
+            .route("/v1/targets", get(list_targets))
+            .route("/v1/targets/{id}/activate", post(activate_target))
             .route("/v1/images", get(images_dir))
             .route(
                 "/v1/images/{name}",
@@ -523,6 +525,42 @@ async fn reset(
 ) -> Result<StatusCode> {
     session.require(Capability::Hid)?;
     api.app().await?.hid.reset().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_targets(
+    State(api): State<Arc<Capabilities>>,
+    Extension(session): Extension<Arc<Session>>,
+) -> Result<Json<one_kvm_plugin_sdk::TargetList>> {
+    session.require(Capability::Targets)?;
+    let config = api.app().await?.config.get();
+    let Some(targets) = config.targets.as_ref() else {
+        return Ok(Json(Default::default()));
+    };
+    Ok(Json(one_kvm_plugin_sdk::TargetList {
+        multi_target: true,
+        active_id: targets.active_id.clone(),
+        targets: targets
+            .items
+            .iter()
+            .map(|target| one_kvm_plugin_sdk::TargetInfo {
+                id: target.id.clone(),
+                name: target.name.clone(),
+                active: targets.active_id.as_deref() == Some(target.id.as_str()),
+            })
+            .collect(),
+    }))
+}
+
+async fn activate_target(
+    State(api): State<Arc<Capabilities>>,
+    Extension(session): Extension<Arc<Session>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Result<StatusCode> {
+    session.require(Capability::Targets)?;
+    let app = api.app().await?;
+    crate::targets::switch_target(&app, &id, false).await?;
+    tracing::info!(plugin = session.id, target = id, "Plugin switched target");
     Ok(StatusCode::NO_CONTENT)
 }
 

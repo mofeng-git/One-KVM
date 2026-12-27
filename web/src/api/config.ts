@@ -21,15 +21,15 @@ import type {
   AtxDevices,
   AudioConfig,
   AudioConfigUpdate,
-  ExtensionsStatus,
-  ExtensionInfo,
-  ExtensionLogs,
-  TtydConfig,
-  TtydConfigUpdate,
   WebConfigResponse,
   WebConfigUpdate,
   WatchdogConfigResponse,
   WatchdogConfigUpdate,
+  TargetActivateResponse,
+  TargetConfig,
+  TargetRequest,
+  TargetsResponse,
+  TargetWakeResponse,
 } from '@/types/generated'
 
 import { request } from './request'
@@ -55,6 +55,44 @@ export const authConfigApi = {
     request<AuthConfig>('/config/auth', {
       method: 'PATCH',
       body: JSON.stringify(config),
+    }),
+}
+
+export const targetsApi = {
+  list: () => request<TargetsResponse>('/targets'),
+
+  create: (target: TargetRequest) =>
+    request<TargetConfig>('/targets', {
+      method: 'POST',
+      body: JSON.stringify(target),
+    }),
+
+  update: (id: string, target: TargetRequest) =>
+    request<TargetActivateResponse>(`/targets/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(target),
+    }),
+
+  remove: (id: string) =>
+    request<TargetsResponse>(`/targets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  activate: (id: string, force = false) =>
+    request<TargetActivateResponse>(
+      `/targets/${encodeURIComponent(id)}/activate${force ? '?force=true' : ''}`,
+      { method: 'POST' },
+    ),
+
+  setMode: (enabled: boolean) =>
+    request<TargetsResponse>('/targets/mode', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  wake: (id: string) =>
+    request<TargetWakeResponse>(`/targets/${encodeURIComponent(id)}/wake`, {
+      method: 'POST',
     }),
 }
 
@@ -166,31 +204,6 @@ export const audioConfigApi = {
 
   update: (config: AudioConfigUpdate) =>
     request<AudioConfig>('/config/audio', {
-      method: 'PATCH',
-      body: JSON.stringify(config),
-    }),
-}
-
-export const extensionsApi = {
-  getAll: () => request<ExtensionsStatus>('/extensions'),
-
-  get: (id: string) => request<ExtensionInfo>(`/extensions/${id}`),
-
-  start: (id: string) =>
-    request<ExtensionInfo>(`/extensions/${id}/start`, {
-      method: 'POST',
-    }),
-
-  stop: (id: string) =>
-    request<ExtensionInfo>(`/extensions/${id}/stop`, {
-      method: 'POST',
-    }),
-
-  logs: (id: string, lines = 100) =>
-    request<ExtensionLogs>(`/extensions/${id}/logs?lines=${lines}`),
-
-  updateTtyd: (config: TtydConfigUpdate) =>
-    request<TtydConfig>('/extensions/ttyd/config', {
       method: 'PATCH',
       body: JSON.stringify(config),
     }),

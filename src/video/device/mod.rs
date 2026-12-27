@@ -14,6 +14,25 @@ pub use linux::{
 pub use windows::*;
 
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// Whether `requested` refers to the device node at `device_path`.
+///
+/// Accepts the canonical node (`/dev/video0`) as well as stable symlinks such
+/// as `/dev/v4l/by-path/...` or `/dev/v4l/by-id/...`.
+pub fn same_device_path(device_path: &Path, requested: &str) -> bool {
+    if device_path == Path::new(requested) {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(device_path),
+        std::fs::canonicalize(requested),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 
 use crate::video::format::{PixelFormat, Resolution};
 
@@ -332,3 +351,24 @@ mod tests {
 
 #[cfg(unix)]
 pub(crate) use linux::parse_bridge_kind;
+
+#[cfg(all(test, unix))]
+mod same_device_path_tests {
+    use super::same_device_path;
+
+    #[test]
+    fn matches_exact_and_symlinked_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = dir.path().join("video0");
+        let other = dir.path().join("video2");
+        std::fs::write(&node, b"").unwrap();
+        std::fs::write(&other, b"").unwrap();
+        let link = dir.path().join("by-path-usb-1.2");
+        std::os::unix::fs::symlink(&node, &link).unwrap();
+
+        assert!(same_device_path(&node, node.to_str().unwrap()));
+        assert!(same_device_path(&node, link.to_str().unwrap()));
+        assert!(!same_device_path(&other, link.to_str().unwrap()));
+        assert!(!same_device_path(&node, "/nonexistent/video9"));
+    }
+}

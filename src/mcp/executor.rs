@@ -53,6 +53,10 @@ pub struct McpService {
     bucket: Mutex<Bucket>,
 }
 impl McpService {
+    pub(super) fn config(&self) -> Arc<crate::config::AppConfig> {
+        self.config.get()
+    }
+
     pub(crate) fn new(
         config: ConfigStore,
         hid: Arc<HidController>,
@@ -86,7 +90,7 @@ impl McpService {
                             let v = video.stats().await;
                             let devices = hardware.status().await;
                             output(
-                                json!({ "version": env!("CARGO_PKG_VERSION"), "video": {"state": v.state, "resolution": v.resolution, "format": v.format}, "hid": {"initialized": h.initialized, "online": h.online, "backend": h.backend, "supports_absolute_mouse": h.supports_absolute_mouse}, "atx": devices["atx"], "media": devices["media"], "queue_length": rx.len() }),
+                                json!({ "version": env!("CARGO_PKG_VERSION"), "video": {"state": v.state, "resolution": v.resolution, "format": v.format}, "hid": {"initialized": h.initialized, "online": h.online, "backend": h.backend, "supports_absolute_mouse": h.supports_absolute_mouse}, "atx": devices["atx"], "media": devices["media"], "target": devices["target"], "queue_length": rx.len() }),
                                 false,
                             )
                         }

@@ -20,5 +20,6 @@ pub async fn update_hid_config(
         stage_hid_config_update(&mut staged.hid, &req)
     })
     .await?;
+    crate::targets::sync_active_target(&state.config).await;
     Ok(Json(config.hid))
 }

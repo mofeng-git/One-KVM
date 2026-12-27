@@ -11,6 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import PxeSettings from './PxeSettings.vue'
 import CardTitle from '@/components/SettingsCardTitle.vue'
 
 const props = defineProps<{ plugin: Plugin; compact?: boolean }>()
@@ -25,6 +26,7 @@ const logsOpen = ref(false)
 const logs = ref<string[] | null>(null)
 const revealed = ref<Record<string, boolean>>({})
 const id = computed(() => props.plugin.manifest.id)
+const actions = computed(() => id.value === 'pxe' ? [] : props.plugin.manifest.actions)
 const snapshot = computed(() => JSON.stringify(props.plugin.config))
 
 watch(snapshot, () => {
@@ -139,7 +141,8 @@ function refreshLogs() {
 
 <template>
   <Card :class="compact && 'rounded-none border-0 shadow-none'">
-    <CardHeader :class="compact ? 'flex flex-wrap items-start justify-between gap-3' : 'settings-card-heading'">
+    <PxeSettings v-if="id === 'pxe'" :plugin="plugin" />
+    <CardHeader v-else :class="compact ? 'flex flex-wrap items-start justify-between gap-3' : 'settings-card-heading'">
       <div class="min-w-0 space-y-1">
         <CardTitle :help="pluginText(plugin.manifest.description, locale)">{{ pluginText(plugin.manifest.name, locale) }}</CardTitle>
         <p class="text-sm text-muted-foreground">{{ t(`plugins.${plugin.runtime.phase}`) }}</p>
@@ -164,7 +167,7 @@ function refreshLogs() {
       </div>
     </CardHeader>
     <form :id="formId" ref="form" @submit.prevent="configure()">
-      <CardContent class="space-y-4">
+      <CardContent v-if="id !== 'pxe'" class="space-y-4">
         <p v-if="plugin.runtime.error" class="break-words text-sm text-destructive" role="status">
           <span>{{ t('plugins.errorDetail') }}</span> {{ plugin.runtime.error }}
         </p>
@@ -214,8 +217,8 @@ function refreshLogs() {
         </ul>
       </CardContent>
 
-      <CardFooter class="flex flex-wrap gap-2">
-        <Button v-for="item in plugin.manifest.actions" :key="item.id" type="button" variant="outline"
+      <CardFooter class="flex flex-wrap gap-2" :class="{ 'pt-0! -mt-3': id === 'pxe' }">
+        <Button v-for="item in actions" :key="item.id" type="button" variant="outline"
           :disabled="busy || !canRunAction(item)" @click="action(item)">{{ pluginText(item.label, locale) }}</Button>
         <Collapsible v-model:open="logsOpen" class="w-full" @update:open="open => open && refreshLogs()">
           <CollapsibleTrigger as-child>

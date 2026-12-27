@@ -1,13 +1,10 @@
 #[cfg(unix)]
-use axum::{
-    extract::DefaultBodyLimit,
-    routing::{delete, put},
-};
+use axum::{extract::DefaultBodyLimit, routing::delete};
 use axum::{
     http::StatusCode,
     middleware,
     response::IntoResponse,
-    routing::{any, get, patch, post},
+    routing::{any, get, patch, post, put},
     Json, Router,
 };
 use std::sync::Arc;
@@ -169,23 +166,24 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/atx/power", post(handlers::atx_power))
         .route("/atx/wol", post(handlers::atx_wol))
         .route("/atx/wol/history", get(handlers::atx_wol_history))
+        // Target computers (multi-target controllers)
+        .route(
+            "/targets",
+            get(handlers::targets::list_targets).post(handlers::targets::create_target),
+        )
+        .route("/targets/mode", put(handlers::targets::set_target_mode))
+        .route(
+            "/targets/{id}",
+            patch(handlers::targets::update_target).delete(handlers::targets::delete_target),
+        )
+        .route(
+            "/targets/{id}/activate",
+            post(handlers::targets::activate_target),
+        )
+        .route("/targets/{id}/wake", post(handlers::targets::wake_target))
+        .route("/targets/{id}/power", post(handlers::targets::power_target))
         // Device discovery endpoints
-        .route("/devices/atx", get(handlers::devices::list_atx_devices))
-        // Extension management endpoints
-        .route("/extensions", get(handlers::extensions::list_extensions))
-        .route("/extensions/{id}", get(handlers::extensions::get_extension))
-        .route(
-            "/extensions/{id}/start",
-            post(handlers::extensions::start_extension),
-        )
-        .route(
-            "/extensions/{id}/stop",
-            post(handlers::extensions::stop_extension),
-        )
-        .route(
-            "/extensions/{id}/logs",
-            get(handlers::extensions::get_extension_logs),
-        );
+        .route("/devices/atx", get(handlers::devices::list_atx_devices));
 
     #[cfg(feature = "mcp")]
     let user_routes = user_routes.route(
@@ -209,12 +207,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/config/redfish",
             patch(handlers::config::update_redfish_config),
         );
-
-    #[cfg(feature = "terminal")]
-    let user_routes = user_routes.route(
-        "/extensions/ttyd/config",
-        patch(handlers::extensions::update_ttyd_config),
-    );
 
     let user_routes = user_routes.route(
         "/system/openwrt",

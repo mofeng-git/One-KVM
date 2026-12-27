@@ -26,7 +26,6 @@ pub fn capabilities() -> PlatformCapabilities {
         audio: FeatureCapability::available(["wasapi", "opus"])
             .with_selected_backend(Some("wasapi".to_string())),
         diagnostics: FeatureCapability::available(["windows"]),
-        extensions: FeatureCapability::available(["windows_safe"]),
         service_installation: FeatureCapability::available(["windows_service"]),
     }
 }

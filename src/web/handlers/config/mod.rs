@@ -49,6 +49,9 @@ fn sanitize_config_for_api(config: &mut AppConfig) {
     config.stream.turn_password = None;
     config.mcp.api_key_hash = None;
     config.mcp.api_key = None;
+    // Targets are served by /api/targets; keep /api/config identical to a
+    // single-target controller.
+    config.targets = None;
 }
 
 pub async fn get_all_config(State(state): State<Arc<AppState>>) -> Json<AppConfig> {

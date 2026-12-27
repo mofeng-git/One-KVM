@@ -3,7 +3,7 @@
 # Packages pre-compiled binaries into runtime Docker images
 #
 # Prerequisites:
-#   1. Build binaries first: cross build --release --target <target>
+#   1. Build binaries first: ./build/build-images.sh [arch]
 #   2. Docker with buildx support
 #
 # Usage:
@@ -28,7 +28,6 @@ REGISTRY="${REGISTRY:-}"  # e.g., docker.io/username or ghcr.io/username
 IMAGE_NAME="${IMAGE_NAME:-}"
 TAG="${TAG:-latest}"
 VARIANT="${VARIANT:-minimal}"
-INCLUDE_THIRD_PARTY=false
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BASE_STAGING_DIR="$PROJECT_ROOT/build-staging"
@@ -118,7 +117,7 @@ while [[ $# -gt 0 ]]; do
             echo "  # Build for current platform and load locally"
             echo "  $0 --platform linux/arm64 --load"
             echo ""
-            echo "  # Build full image (includes the GOSTC plugin package)"
+            echo "  # Build full image (preinstalls all supported official plugins)"
             echo "  $0 --variant full --platform linux/arm64 --load"
             echo ""
             echo "  # Build and push single platform"
@@ -137,12 +136,7 @@ done
 
 # Normalize variant and image name
 case "$VARIANT" in
-    minimal)
-        INCLUDE_THIRD_PARTY=false
-        ;;
-    full)
-        INCLUDE_THIRD_PARTY=true
-        ;;
+    minimal|full) ;;
     *)
         echo_error "Unknown variant: $VARIANT (expected: minimal or full)"
         exit 1
@@ -234,17 +228,12 @@ build_for_platform() {
 
     # Create staging directory
     rm -rf "$staging"
-    mkdir -p "$staging/ventoy"
+    mkdir -p "$staging/ventoy" "$staging/lib"
 
     # Build binary if requested
     if [ "$BUILD_BINARY" = true ]; then
         echo_info "Building binary with cross..."
-        cd "$PROJECT_ROOT"
-        local feature_args=()
-        case "$target" in
-            aarch64-*|armv7-*) feature_args=(--features rkmpp) ;;
-        esac
-        cross build --release --target "$target" "${feature_args[@]}"
+        bash "$SCRIPT_DIR/build-images.sh" "${target%%-*}"
     fi
 
     # Check binary exists
@@ -259,8 +248,9 @@ build_for_platform() {
     echo_info "Copying binary..."
     cp "$binary" "$staging/one-kvm"
 
-    # Download tools
-    download_tools "$platform" "$staging"
+    if [[ "$platform" == linux/arm64 ]]; then
+        python3 "$SCRIPT_DIR/package-allwinner.py" "$(dirname "$binary")" "$staging/lib/aarch64-linux-gnu"
+    fi
 
     # Copy init script
     cp "$PROJECT_ROOT/build/init.sh" "$staging/init.sh"
@@ -269,15 +259,13 @@ build_for_platform() {
     local ventoy_src="$PROJECT_ROOT/libs/ventoy-img-rs/resources"
     cp "$ventoy_src/"*.img "$staging/ventoy/"
 
-    # Copy Dockerfile
-    local dockerfile="$PROJECT_ROOT/build/Dockerfile.runtime"
-    if [ "$INCLUDE_THIRD_PARTY" = true ]; then
+    if [ "$VARIANT" = full ]; then
+        download_tools "$platform" "$staging"
         CARGO_TARGET_DIR="$PROJECT_ROOT/target" ONE_KVM_PLUGIN_CARGO=cross \
-            bash "$PROJECT_ROOT/build/package-plugins.sh" "$target" gostc
-        cp "$PROJECT_ROOT/target/plugins/one-kvm-gostc-$target.onepkg" "$staging/gostc.onepkg"
-        dockerfile="$PROJECT_ROOT/build/Dockerfile.runtime-full"
+            ONE_KVM_PLUGIN_OUTPUT_DIR="$staging/plugins" \
+            bash "$PROJECT_ROOT/build/package-plugins.sh" "$target"
     fi
-    cp "$dockerfile" "$staging/Dockerfile"
+    cp "$PROJECT_ROOT/build/Dockerfile.runtime" "$staging/Dockerfile"
 
     # Build Docker image
     echo_info "Building Docker image..."
@@ -285,7 +273,7 @@ build_for_platform() {
     local full_image=$(get_full_image_name)
     local arch_tag="${target//_/-}"
 
-    local build_cmd="docker buildx build --platform $platform"
+    local build_cmd="docker buildx build --platform $platform --target $VARIANT"
     build_cmd="$build_cmd --build-arg TARGETPLATFORM=$platform"
     if [ -n "${APT_MIRROR:-}" ]; then
         build_cmd="$build_cmd --build-arg APT_MIRROR=$APT_MIRROR"

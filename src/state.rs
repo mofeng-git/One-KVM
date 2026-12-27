@@ -10,9 +10,8 @@ use crate::db::DatabasePool;
 use crate::events::MsdDeviceMediaInfo;
 use crate::events::{
     AtxDeviceInfo, AudioDeviceInfo, EventBus, HidDeviceInfo, LedState, MsdDeviceInfo, SystemEvent,
-    TtydDeviceInfo, VideoDeviceInfo,
+    VideoDeviceInfo,
 };
-use crate::extensions::{ExtensionId, ExtensionManager};
 use crate::hid::HidController;
 #[cfg(feature = "mcp")]
 use crate::mcp::{McpHardware, McpService};
@@ -20,7 +19,7 @@ use crate::mcp::{McpHardware, McpService};
 use crate::msd::MsdController;
 #[cfg(unix)]
 use crate::otg::OtgService;
-use crate::runtime::{UsbCoordinator};
+use crate::runtime::UsbCoordinator;
 use crate::update::UpdateService;
 use crate::video::VideoStreamManager;
 use crate::watchdog::WatchdogController;
@@ -34,6 +33,7 @@ pub struct ConfigApplyLocks {
     pub audio: Arc<Mutex<()>>,
     pub atx: Arc<Mutex<()>>,
     pub watchdog: Arc<Mutex<()>>,
+    pub target: Arc<Mutex<()>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +51,7 @@ impl ConfigApplyLocks {
             audio: Arc::new(Mutex::new(())),
             atx: Arc::new(Mutex::new(())),
             watchdog: Arc::new(Mutex::new(())),
+            target: Arc::new(Mutex::new(())),
         }
     }
 }
@@ -78,7 +79,6 @@ pub struct AppState {
     pub uac_playback: Arc<RwLock<Option<crate::audio::uac::UacPlayback>>>,
     pub usb: Arc<UsbCoordinator>,
     pub plugins: Arc<crate::plugins::PluginManager>,
-    pub extensions: Arc<ExtensionManager>,
     pub events: Arc<EventBus>,
     device_info_tx: watch::Sender<Option<SystemEvent>>,
     pub update: Arc<UpdateService>,
@@ -104,7 +104,6 @@ impl AppState {
         #[cfg(unix)] msd: Option<MsdController>,
         atx: Option<AtxController>,
         audio: Arc<AudioController>,
-        extensions: Arc<ExtensionManager>,
         events: Arc<EventBus>,
         update: Arc<UpdateService>,
         shutdown_tx: broadcast::Sender<ShutdownAction>,
@@ -132,6 +131,8 @@ impl AppState {
         let atx = Arc::new(RwLock::new(atx));
         let config_apply_locks = ConfigApplyLocks::new();
         #[cfg(feature = "mcp")]
+        let app_handle: crate::targets::AppHandle = Default::default();
+        #[cfg(feature = "mcp")]
         let hardware = McpHardware {
             config: config.clone(),
             atx: atx.clone(),
@@ -140,6 +141,7 @@ impl AppState {
             msd: msd.clone(),
             #[cfg(unix)]
             otg_lock: config_apply_locks.otg.clone(),
+            app: app_handle.clone(),
         };
         #[cfg(feature = "mcp")]
         let mcp = McpService::new(
@@ -149,7 +151,7 @@ impl AppState {
             hardware,
         );
         let redfish_sessions = SessionStore::new(config.get().auth.session_timeout_secs as i64);
-        Arc::new(Self {
+        let state = Arc::new(Self {
             redfish_sessions,
             db,
             config,
@@ -169,7 +171,6 @@ impl AppState {
             audio,
             usb,
             plugins,
-            extensions,
             events,
             device_info_tx,
             update,
@@ -180,7 +181,10 @@ impl AppState {
             data_dir,
             #[cfg(unix)]
             uac_playback,
-        })
+        });
+        #[cfg(feature = "mcp")]
+        let _ = app_handle.set(Arc::downgrade(&state));
+        state
     }
 
     pub fn data_dir(&self) -> &std::path::PathBuf {
@@ -210,13 +214,12 @@ impl AppState {
     }
 
     pub async fn get_device_info(&self) -> SystemEvent {
-        let (video, hid, msd, atx, audio, ttyd) = tokio::join!(
+        let (video, hid, msd, atx, audio) = tokio::join!(
             self.collect_video_info(),
             self.collect_hid_info(),
             self.collect_msd_info(),
             self.collect_atx_info(),
             self.collect_audio_info(),
-            self.collect_ttyd_info(),
         );
 
         SystemEvent::DeviceInfo {
@@ -225,7 +228,6 @@ impl AppState {
             msd,
             atx,
             audio,
-            ttyd,
         }
     }
 
@@ -346,14 +348,5 @@ impl AppState {
             quality: status.quality.to_string(),
             error: status.error,
         })
-    }
-
-    async fn collect_ttyd_info(&self) -> TtydDeviceInfo {
-        let status = self.extensions.status(ExtensionId::Ttyd).await;
-
-        TtydDeviceInfo {
-            available: self.extensions.check_available(ExtensionId::Ttyd),
-            running: status.is_running(),
-        }
     }
 }

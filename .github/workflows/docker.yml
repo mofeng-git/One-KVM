@@ -57,7 +57,8 @@ jobs:
       - name: Build frontend
         working-directory: web
         run: |
-          npm install
+          npm ci
+          node --test tests/*.test.mjs
           npm run build
 
       - name: Set up QEMU

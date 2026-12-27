@@ -38,8 +38,6 @@ pub struct SetupRequest {
     pub hid_otg_profile: Option<String>,
     pub hid_otg_keyboard_leds: Option<bool>,
     pub msd_enabled: Option<bool>,
-    // Extension settings
-    pub ttyd_enabled: Option<bool>,
 }
 
 impl SetupRequest {
@@ -175,11 +173,6 @@ pub async fn setup_init(
                 config.msd.enabled = enabled;
             }
             config.enforce_invariants();
-
-            // Extension settings
-            if let Some(enabled) = req.ttyd_enabled {
-                config.extensions.ttyd.enabled = enabled;
-            }
         })
         .await?;
 
@@ -187,19 +180,6 @@ pub async fn setup_init(
     let new_config = state.config.get();
     if let Err(e) = state.usb.apply_config(&old_config, &new_config).await {
         tracing::warn!("Failed to apply USB config during setup: {}", e);
-    }
-
-    // Start extensions if enabled
-    if new_config.extensions.ttyd.enabled {
-        if let Err(e) = state
-            .extensions
-            .start(crate::extensions::ExtensionId::Ttyd, &new_config.extensions)
-            .await
-        {
-            tracing::warn!("Failed to start ttyd during setup: {}", e);
-        } else {
-            tracing::info!("ttyd started during setup");
-        }
     }
 
     // Start audio streaming if audio device was selected during setup

@@ -5,7 +5,7 @@
 
 ARG TARGETPLATFORM=linux/amd64
 
-FROM debian:12-slim
+FROM debian:12-slim AS runtime
 
 ARG TARGETPLATFORM
 ARG APT_MIRROR=
@@ -30,20 +30,13 @@ RUN if [ -n "$APT_MIRROR" ]; then \
         network-manager \
         iproute2 \
         iputils-ping \
-        # v4l2 is handled by kernel, minimal userspace needed
-        libv4l-0 \
+        libdrm2 \
         && \
     # Platform-specific hardware acceleration
     if [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
         apt-get install -y --no-install-recommends \
-            libva2 libva-drm2 libva-x11-2 libx11-6 libxcb1 libxau6 libxdmcp6 libmfx1 \
+            libva2 libva-drm2 libva-x11-2 libx11-6 libmfx1 \
             i965-va-driver-shaders intel-media-va-driver-non-free vainfo; \
-    elif [ "$TARGETPLATFORM" = "linux/arm64" ]; then \
-        apt-get install -y --no-install-recommends \
-            libdrm2 libva2; \
-    elif [ "$TARGETPLATFORM" = "linux/arm/v7" ]; then \
-        apt-get install -y --no-install-recommends \
-            libdrm2 libva2; \
     fi && \
     rm -rf /var/lib/apt/lists/* && \
     mkdir -p /etc/one-kvm/ventoy
@@ -51,11 +44,19 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 # Copy init script
 COPY --chmod=755 init.sh /init.sh
 
-# Copy binaries (these are placed by the build script)
-COPY --chmod=755 one-kvm ttyd /usr/bin/
+# ARM64 ships the Allwinner VE runtime. Other architectures stage an empty directory.
+COPY lib/ /usr/lib/
+COPY --chmod=755 one-kvm /usr/bin/
 
 # Copy ventoy resources if they exist
 COPY ventoy/ /etc/one-kvm/ventoy/
 
 # Entrypoint
 CMD ["/init.sh"]
+
+FROM runtime AS full
+COPY --chmod=755 ttyd /usr/bin/
+COPY plugins/ /usr/share/one-kvm/plugins/
+
+# Keep minimal as the default when no target is specified.
+FROM runtime AS minimal

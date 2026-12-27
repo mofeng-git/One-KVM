@@ -29,7 +29,6 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from '@/components/ui/hover-card'
-import { Switch } from '@/components/ui/switch'
 import { Stepper, StepperItem, StepperSeparator, StepperTitle, StepperTrigger } from '@/components/ui/stepper'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -77,14 +76,11 @@ const audioEnabled = ref(true)
 const platform = ref<PlatformCapabilities | null>(null)
 const isWindows = computed(() => platform.value?.mode === 'windows')
 const audioSupported = computed(() => platform.value?.audio.available ?? true)
-const totalSteps = 4
+const totalSteps = 3
 const EMPTY_SELECT_VALUE = '__one-kvm-empty-select-value__'
 
 const hidSelection = ref(selectionFrom())
 const hidSelectionValid = ref(false)
-
-const ttydEnabled = ref(false)
-const ttydAvailable = ref(false)
 
 // Encoder backend settings
 const encoderBackend = ref('auto')
@@ -96,9 +92,6 @@ const devices = ref<DeviceList>({
   serial: [],
   audio: [],
   udc: [],
-  extensions: {
-    ttyd_available: false,
-  },
 })
 
 const passwordStrength = computed(() => {
@@ -155,7 +148,6 @@ const stepLabels = computed(() => [
   t('setup.stepAccount'),
   t('setup.stepAudioVideo'),
   t('setup.stepHid'),
-  t('setup.stepExtensions'),
 ])
 
 function validateUsername() {
@@ -244,11 +236,6 @@ onMounted(async () => {
       // Prefer HDMI audio device
       const hdmiAudio = result.audio.find((a) => a.is_hdmi)
       audioDevice.value = hdmiAudio?.name || result.audio[0]?.name || ''
-    }
-
-    // Set extension availability from devices API
-    if (result.extensions) {
-      ttydAvailable.value = result.extensions.ttyd_available
     }
   } catch {
   }
@@ -405,8 +392,6 @@ async function handleSetup() {
   if (audioSupported.value && audioDevice.value && audioDevice.value !== '__none__') {
     setupData.audio_device = audioDevice.value
   }
-
-  setupData.ttyd_enabled = ttydEnabled.value
 
   const success = await authStore.setup(setupData)
 
@@ -702,33 +687,6 @@ const stepIcons = [User, Video, Keyboard, Puzzle]
             <HidDriverForm v-model="hidSelection" :platform="platform" @valid="hidSelectionValid = $event" />
           </div>
 
-          <!-- Step 4: Extensions Settings -->
-          <div v-else-if="step === 4" key="step4" class="space-y-4">
-            <h3 class="text-lg font-medium text-center">{{ t('setup.stepExtensions') }}</h3>
-            <p class="text-sm text-muted-foreground text-center">
-              {{ t('setup.extensionsDescription') }}
-            </p>
-
-            <!-- ttyd -->
-            <div class="flex items-center justify-between p-4 rounded-lg border" :class="{ 'opacity-50': !ttydAvailable }">
-              <div class="space-y-1">
-                <div class="flex items-center gap-2">
-                  <Label class="text-base font-medium">{{ t('setup.ttydTitle') }}</Label>
-                  <span v-if="!ttydAvailable" class="text-xs text-muted-foreground bg-muted px-2 py-0.5 rounded">
-                    {{ t('setup.notInstalled') }}
-                  </span>
-                </div>
-                <p class="text-sm text-muted-foreground">
-                  {{ t('setup.ttydDescription') }}
-                </p>
-              </div>
-              <Switch v-model="ttydEnabled" :disabled="!ttydAvailable" />
-            </div>
-
-            <p class="text-xs text-muted-foreground text-center pt-2">
-              {{ t('setup.extensionsHint') }}
-            </p>
-          </div>
         </Transition>
 
         <!-- Error Message -->
@@ -746,12 +704,12 @@ const stepIcons = [User, Video, Keyboard, Puzzle]
             {{ t('common.back') }}
           </Button>
 
-          <Button v-if="step < totalSteps" class="flex-1" :disabled="step === 3 && !hidSelectionValid" @click="nextStep">
-            {{ t(step === 3 ? 'hidGuide.useConfiguration' : 'common.next') }}
+          <Button v-if="step < totalSteps" class="flex-1" @click="nextStep">
+            {{ t('common.next') }}
             <ChevronRight class="w-4 h-4 ml-2" />
           </Button>
 
-          <Button v-if="step === totalSteps" class="flex-1" :disabled="loading" @click="handleSetup">
+          <Button v-if="step === totalSteps" class="flex-1" :disabled="loading || !hidSelectionValid" @click="handleSetup">
             <span v-if="loading">{{ t('common.loading') }}</span>
             <span v-else>{{ t('setup.complete') }}</span>
           </Button>
@@ -760,7 +718,7 @@ const stepIcons = [User, Video, Keyboard, Puzzle]
         <!-- Keyboard shortcuts hint -->
         <p class="text-xs text-muted-foreground text-center">
           <kbd class="px-1.5 py-0.5 bg-muted rounded text-xs">Enter</kbd>
-          {{ t(step === 3 ? 'hidGuide.useConfiguration' : 'common.next') }}
+          {{ t(step === totalSteps ? 'setup.complete' : 'common.next') }}
           <span v-if="step > 1" class="ml-2">
             <kbd class="px-1.5 py-0.5 bg-muted rounded text-xs">Esc</kbd>
             {{ t('common.back') }}

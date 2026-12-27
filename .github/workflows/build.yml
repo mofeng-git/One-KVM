@@ -35,13 +35,18 @@ jobs:
         with:
           node-version: 24
 
+      - name: Check Rust workspace manifests
+        run: cargo metadata --locked --no-deps --format-version 1 > /dev/null
+
       - name: Build frontend
         working-directory: web
         run: |
-          npm install
+          npm ci
+          node --test tests/*.test.mjs
           npm run build
 
       - name: Upload frontend dist
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -50,6 +55,7 @@ jobs:
           retention-days: 7
 
   deb:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     needs: frontend
     timeout-minutes: 120
@@ -76,8 +82,6 @@ jobs:
         run: cargo install cross --version 0.2.5 --locked
 
       - name: Build linux binary
-        env:
-          ONE_KVM_BUILD_DEB: '1'
         run: bash build/build-images.sh
 
       - name: Package deb
@@ -108,8 +112,9 @@ jobs:
           retention-days: 7
 
   windows:
+    if: github.event_name == 'workflow_dispatch'
     name: Windows (${{ matrix.arch }})
-    runs-on: windows-2022
+    runs-on: ubuntu-24.04
     needs: frontend
     timeout-minutes: 120
     strategy:
@@ -117,14 +122,12 @@ jobs:
       matrix:
         include:
           - arch: amd64
+            cpu: x64
             target: x86_64-pc-windows-msvc
-            msvc: x64
-            triplet: x64-windows-static
             artifact-prefix: one-kvm-windows
           - arch: x86
+            cpu: x86
             target: i686-pc-windows-msvc
-            msvc: x64_x86
-            triplet: x86-windows-static
             artifact-prefix: one-kvm-windows-x86
     steps:
       - uses: actions/checkout@v4
@@ -139,54 +142,37 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
+      - uses: taiki-e/install-action@v2
         with:
-          arch: ${{ matrix.msvc }}
+          tool: cargo-xwin@0.25.0
 
-      - name: Prepare vcpkg and dependencies
-        shell: pwsh
+      - name: Install Windows cross-build tools
         run: |
-          $env:VCPKG_ROOT = "C:\vcpkg"
-          $env:VCPKG_DEFAULT_TRIPLET = "${{ matrix.triplet }}"
-          $env:VCPKG_INSTALLED_DIR = Join-Path $pwd "vcpkg_installed"
+          if [[ "${{ matrix.cpu }}" == x86 ]]; then
+            sudo dpkg --add-architecture i386
+            wine=wine32:i386
+          else
+            wine=wine64
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev llvm lld cmake ninja-build nasm pkg-config wine "$wine"
 
-          if (-not (Test-Path $env:VCPKG_ROOT)) {
-            git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
-          }
-
-          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
-          & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet $env:VCPKG_DEFAULT_TRIPLET --x-install-root="$env:VCPKG_INSTALLED_DIR"
-
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $tripletRoot = Join-Path $env:VCPKG_INSTALLED_DIR $env:VCPKG_DEFAULT_TRIPLET
-          $env:TURBOJPEG_SOURCE = "explicit"
-          $env:TURBOJPEG_LIB_DIR = Join-Path $tripletRoot "lib"
-          $env:TURBOJPEG_INCLUDE_DIR = Join-Path $tripletRoot "include"
-
-          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "VCPKG_DEFAULT_TRIPLET=$env:VCPKG_DEFAULT_TRIPLET" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "VCPKG_INSTALLED_DIR=$env:VCPKG_INSTALLED_DIR" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "TURBOJPEG_SOURCE=$env:TURBOJPEG_SOURCE" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "TURBOJPEG_LIB_DIR=$env:TURBOJPEG_LIB_DIR" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "TURBOJPEG_INCLUDE_DIR=$env:TURBOJPEG_INCLUDE_DIR" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ("${{ matrix.arch }}" -eq "x86") {
-            "SODIUM_LIB_DIR=$env:TURBOJPEG_LIB_DIR" | Out-File -FilePath $env:GITHUB_ENV -Append
-          }
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
         with:
-          shared-key: windows-msvc-release-${{ matrix.arch }}
-          key: ${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+          path: |
+            ~/.cache/cargo-xwin
+            target/windows-deps
+          key: xwin-0.25.0-${{ matrix.cpu }}-${{ hashFiles('build/windows/deps.sh', 'build/windows/sources.lock') }}
 
-      - name: Build Windows exe
-        shell: pwsh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-xwin-release-${{ matrix.cpu }}
+          key: ${{ hashFiles('build/windows/**') }}
+
+      - name: Build Windows exe and plugins
         run: |
-          Get-PSDrive -Name (Get-Item .).PSDrive.Name
-          .\build\windows\build.ps1 -Configuration release -Target ${{ matrix.target }} -Triplet ${{ matrix.triplet }} -Package
-          & "target/${{ matrix.target }}/release/one-kvm.exe" --version
+          build/windows/build.sh ${{ matrix.cpu }} --package
+          WINEDEBUG=-all wine target/${{ matrix.target }}/release/one-kvm.exe --version
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
@@ -195,24 +181,6 @@ jobs:
           path: target/${{ matrix.target }}/release/one-kvm_*_${{ matrix.arch }}.exe
           if-no-files-found: error
           retention-days: 7
-
-      - name: Build Windows plugin packages
-        # Git Bash prepends its own link.exe ahead of the MSVC linker.
-        shell: pwsh
-        run: |
-          $target = "${{ matrix.target }}"
-          $plugins = @("rustdesk", "vnc", "rtsp", "airferry")
-          $packages = foreach ($plugin in $plugins) { "-p"; "one-kvm-plugin-$plugin" }
-
-          cargo build --release --locked --target $target @packages
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          foreach ($plugin in $plugins) {
-            python scripts/pack-plugin.py --manifest "plugins/$plugin/manifest.json" `
-              --binary "target/$target/release/one-kvm-plugin-$plugin.exe" --target $target `
-              --output "target/plugins/one-kvm-$plugin-$target.onepkg"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
 
       - name: Upload Windows plugins
         uses: actions/upload-artifact@v4
@@ -223,6 +191,7 @@ jobs:
           retention-days: 7
 
   openwrt:
+    if: github.event_name == 'workflow_dispatch'
     name: OpenWrt
     runs-on: ubuntu-24.04
     needs: frontend
