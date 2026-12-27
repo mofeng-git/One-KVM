@@ -134,6 +134,22 @@ impl OtgGadgetManager {
         Ok(device_path)
     }
 
+    pub fn add_gamepad(&mut self) -> Result<PathBuf> {
+        let func = HidFunction::gamepad(self.hid_instance);
+        let device_path = func.device_path();
+        self.add_function(Box::new(func))?;
+        self.hid_instance += 1;
+        Ok(device_path)
+    }
+
+    pub fn add_consumer_gamepad(&mut self) -> Result<PathBuf> {
+        let func = HidFunction::gamepad_consumer(self.hid_instance);
+        let device_path = func.device_path();
+        self.add_function(Box::new(func))?;
+        self.hid_instance += 1;
+        Ok(device_path)
+    }
+
     pub fn add_msd(
         &mut self,
         lun_capacity: u8,

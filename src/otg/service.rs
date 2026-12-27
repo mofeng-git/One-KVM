@@ -18,6 +18,7 @@ pub struct HidDevicePaths {
     pub mouse_relative: Option<PathBuf>,
     pub mouse_absolute: Option<PathBuf>,
     pub consumer: Option<PathBuf>,
+    pub gamepad: Option<PathBuf>,
     pub udc: Option<String>,
     pub keyboard_leds_enabled: bool,
 }
@@ -57,6 +58,7 @@ impl HidDevicePaths {
             &self.mouse_relative,
             &self.mouse_absolute,
             &self.consumer,
+            &self.gamepad,
         ]
         .into_iter()
         .filter_map(|p| p.as_ref().cloned())
@@ -532,11 +534,26 @@ impl OtgService {
                 }
             }
 
+            // Kernel f_hid supports at most 4 HID function instances. Combine
+            // consumer control and gamepad into one interface (report IDs 1/2)
+            // when consumer is enabled; otherwise expose gamepad alone.
             if hid_functions.consumer {
-                match manager.add_consumer_control() {
-                    Ok(consumer) => paths.consumer = Some(consumer),
+                match manager.add_consumer_gamepad() {
+                    Ok(path) => {
+                        paths.consumer = Some(path.clone());
+                        paths.gamepad = Some(path);
+                    }
                     Err(e) => {
-                        let error = format!("Failed to add consumer HID function: {}", e);
+                        let error = format!("Failed to add consumer/gamepad HID function: {}", e);
+                        self.state.write().await.error = Some(error.clone());
+                        return Err(AppError::Internal(error));
+                    }
+                }
+            } else {
+                match manager.add_gamepad() {
+                    Ok(gamepad) => paths.gamepad = Some(gamepad),
+                    Err(e) => {
+                        let error = format!("Failed to add gamepad HID function: {}", e);
                         self.state.write().await.error = Some(error.clone());
                         return Err(AppError::Internal(error));
                     }

@@ -2,6 +2,7 @@
 //! is supported: overlapping same-key presses from different clients need a
 //! controller-level ownership policy, not a connection-wide reset.
 use super::datachannel::HidChannelEvent;
+use super::types::GamepadReport;
 use super::{
     CanonicalKey, HidController, KeyEventType, KeyboardEvent, KeyboardModifiers, MouseButton,
     MouseEvent, MouseEventType,
@@ -21,6 +22,7 @@ impl InputSink for HidController {
             HidChannelEvent::Keyboard(e) => self.send_keyboard(e).await,
             HidChannelEvent::Mouse(e) => self.send_mouse(e).await,
             HidChannelEvent::Consumer(e) => self.send_consumer(e).await,
+            HidChannelEvent::Gamepad(e) => self.send_gamepad(e).await,
         }
     }
 }
@@ -30,6 +32,7 @@ struct HeldInputs {
     keys: HashSet<CanonicalKey>,
     modifiers: u8,
     buttons: u8,
+    gamepad_active: bool,
 }
 impl HeldInputs {
     fn observe(&mut self, event: &HidChannelEvent) {
@@ -50,6 +53,9 @@ impl HeldInputs {
                         _ => {}
                     }
                 }
+            }
+            HidChannelEvent::Gamepad(e) => {
+                self.gamepad_active = !e.is_neutral();
             }
             _ => {}
         }
@@ -89,6 +95,9 @@ impl HeldInputs {
             if self.buttons & button.to_hid_bit() != 0 {
                 result.push(HidChannelEvent::Mouse(MouseEvent::button_up(button)));
             }
+        }
+        if self.gamepad_active {
+            result.push(HidChannelEvent::Gamepad(GamepadReport::neutral()));
         }
         result
     }

@@ -7,7 +7,8 @@ use super::configfs::{
 };
 use super::function::GadgetFunction;
 use super::report_desc::{
-    CONSUMER_CONTROL, KEYBOARD, KEYBOARD_WITH_LED, MOUSE_ABSOLUTE, MOUSE_RELATIVE,
+    CONSUMER_CONTROL, GAMEPAD, GAMEPAD_CONSUMER, KEYBOARD, KEYBOARD_WITH_LED, MOUSE_ABSOLUTE,
+    MOUSE_RELATIVE,
 };
 use crate::error::Result;
 
@@ -17,6 +18,8 @@ pub enum HidFunctionType {
     MouseRelative,
     MouseAbsolute,
     ConsumerControl,
+    Gamepad,
+    GamepadConsumer,
 }
 
 impl HidFunctionType {
@@ -26,6 +29,8 @@ impl HidFunctionType {
             HidFunctionType::MouseRelative => 2,
             HidFunctionType::MouseAbsolute => 2,
             HidFunctionType::ConsumerControl => 0,
+            HidFunctionType::Gamepad => 0,
+            HidFunctionType::GamepadConsumer => 0,
         }
     }
 
@@ -35,6 +40,8 @@ impl HidFunctionType {
             HidFunctionType::MouseRelative => 1,
             HidFunctionType::MouseAbsolute => 0,
             HidFunctionType::ConsumerControl => 0,
+            HidFunctionType::Gamepad => 0,
+            HidFunctionType::GamepadConsumer => 0,
         }
     }
 
@@ -44,6 +51,8 @@ impl HidFunctionType {
             HidFunctionType::MouseRelative => 4,
             HidFunctionType::MouseAbsolute => 6,
             HidFunctionType::ConsumerControl => 2,
+            HidFunctionType::Gamepad => 10,
+            HidFunctionType::GamepadConsumer => 11,
         }
     }
 
@@ -59,6 +68,8 @@ impl HidFunctionType {
             HidFunctionType::MouseRelative => MOUSE_RELATIVE,
             HidFunctionType::MouseAbsolute => MOUSE_ABSOLUTE,
             HidFunctionType::ConsumerControl => CONSUMER_CONTROL,
+            HidFunctionType::Gamepad => GAMEPAD,
+            HidFunctionType::GamepadConsumer => GAMEPAD_CONSUMER,
         }
     }
 }
@@ -103,6 +114,24 @@ impl HidFunction {
         Self {
             instance,
             func_type: HidFunctionType::ConsumerControl,
+            name: format!("hid.usb{}", instance),
+            keyboard_leds: false,
+        }
+    }
+
+    pub fn gamepad(instance: u8) -> Self {
+        Self {
+            instance,
+            func_type: HidFunctionType::Gamepad,
+            name: format!("hid.usb{}", instance),
+            keyboard_leds: false,
+        }
+    }
+
+    pub fn gamepad_consumer(instance: u8) -> Self {
+        Self {
+            instance,
+            func_type: HidFunctionType::GamepadConsumer,
             name: format!("hid.usb{}", instance),
             keyboard_leds: false,
         }

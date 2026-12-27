@@ -33,10 +33,13 @@
 //!
 //! Consumer control event (type 0x03):
 //! - Bytes 1-2: Usage code (u16 LE)
+//!
+//! Gamepad event (type 0x04):
+//! - Bytes 1-10: 10-byte HID gamepad report
 
 use tracing::warn;
 
-use super::types::ConsumerEvent;
+use super::types::{ConsumerEvent, GamepadReport};
 use super::{
     CanonicalKey, KeyEventType, KeyboardEvent, KeyboardModifiers, MouseButton, MouseEvent,
     MouseEventType,
@@ -45,6 +48,7 @@ use super::{
 pub const MSG_KEYBOARD: u8 = 0x01;
 pub const MSG_MOUSE: u8 = 0x02;
 pub const MSG_CONSUMER: u8 = 0x03;
+pub const MSG_GAMEPAD: u8 = 0x04;
 
 pub const KB_EVENT_DOWN: u8 = 0x00;
 pub const KB_EVENT_UP: u8 = 0x01;
@@ -60,6 +64,7 @@ pub enum HidChannelEvent {
     Keyboard(KeyboardEvent),
     Mouse(MouseEvent),
     Consumer(ConsumerEvent),
+    Gamepad(GamepadReport),
 }
 
 pub fn parse_hid_message(data: &[u8]) -> Option<HidChannelEvent> {
@@ -74,6 +79,7 @@ pub fn parse_hid_message(data: &[u8]) -> Option<HidChannelEvent> {
         MSG_KEYBOARD => parse_keyboard_message(&data[1..]),
         MSG_MOUSE => parse_mouse_message(&data[1..]),
         MSG_CONSUMER => parse_consumer_message(&data[1..]),
+        MSG_GAMEPAD => parse_gamepad_message(&data[1..]),
         _ => {
             warn!("Unknown HID message type: 0x{:02X}", msg_type);
             None
@@ -178,6 +184,16 @@ fn parse_consumer_message(data: &[u8]) -> Option<HidChannelEvent> {
     let usage = u16::from_le_bytes([data[0], data[1]]);
 
     Some(HidChannelEvent::Consumer(ConsumerEvent { usage }))
+}
+
+fn parse_gamepad_message(data: &[u8]) -> Option<HidChannelEvent> {
+    if data.len() < 10 {
+        warn!("Gamepad message too short: {} bytes", data.len());
+        return None;
+    }
+    let mut bytes = [0u8; 10];
+    bytes.copy_from_slice(&data[..10]);
+    Some(HidChannelEvent::Gamepad(GamepadReport { bytes }))
 }
 
 pub fn encode_keyboard_event(event: &KeyboardEvent) -> Vec<u8> {

@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSystemStore } from '@/stores/system'
+import { useFeatureVisibility } from '@/composables/useFeatureVisibility'
 import type { VideoRotation, VideoScaleMode } from '@/composables/useVideoScaling'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
@@ -31,6 +32,7 @@ import {
 } from '@/components/ui/sheet'
 import {
   ClipboardPaste,
+  Gamepad2,
   HardDrive,
   Power,
   BarChart3,
@@ -46,6 +48,7 @@ import {
   Wrench,
 } from 'lucide-vue-next'
 import PasteModal from '@/components/PasteModal.vue'
+import GamepadModal from '@/components/GamepadModal.vue'
 import AtxPopover from '@/components/AtxPopover.vue'
 import VideoConfigPopover, { type VideoMode, type ConsoleVideoMode } from '@/components/VideoConfigPopover.vue'
 import HidConfigPopover from '@/components/HidConfigPopover.vue'
@@ -62,6 +65,7 @@ import type { ConsoleLayout } from '@/composables/useConsoleLayout'
 
 const { t, locale } = useI18n()
 const systemStore = useSystemStore()
+const featureVisibility = useFeatureVisibility()
 const pluginStore = usePluginStore()
 const toolbarPlugins = computed(() => pluginStore.installed.filter(plugin => pluginMenuId(plugin) === consoleToolbarMenu))
 const openTool = ref<string | null>(null)
@@ -109,6 +113,7 @@ const atxEnabled = computed(() => props.atxEnabled === true)
 const showStats = computed(() => (props.videoMode ?? 'mjpeg') !== 'mjpeg' && !props.directH264)
 const showPasteText = computed(() => props.showPasteText !== false)
 const showMic = computed(() => props.showMic === true)
+const showGamepad = computed(() => featureVisibility.value.gamepad)
 
 
 const emit = defineEmits<{
@@ -129,6 +134,7 @@ const emit = defineEmits<{
 }>()
 
 const pasteOpen = ref(false)
+const gamepadOpen = ref(false)
 const atxOpen = ref(false)
 const videoPopoverOpen = ref(false)
 const hidPopoverOpen = ref(false)
@@ -138,8 +144,10 @@ const shortcutsOpen = ref(false)
 
 const mobileAtxOpen = ref(false)
 const mobilePasteOpen = ref(false)
+const mobileGamepadOpen = ref(false)
 const mobileAtxOpenTime = ref(0)
 const mobilePasteOpenTime = ref(0)
+const mobileGamepadOpenTime = ref(0)
 
 const OPEN_GUARD_MS = 350
 
@@ -166,6 +174,11 @@ const openMobilePaste = () => openFromOverflow(() => {
   mobilePasteOpenTime.value = Date.now()
 })
 
+const openMobileGamepad = () => openFromOverflow(() => {
+  mobileGamepadOpen.value = true
+  mobileGamepadOpenTime.value = Date.now()
+})
+
 
 const barRef = ref<HTMLElement | null>(null)
 const measureRef = ref<HTMLElement | null>(null)
@@ -180,7 +193,7 @@ const alwaysRightWidth = ref(152)
 let layoutResizeObserver: ResizeObserver | null = null
 
 type CollapsibleItem =
-  | 'msd' | 'atx' | 'paste'
+  | 'msd' | 'atx' | 'paste' | 'gamepad'
   | 'stats' | 'terminal'
 
 interface ItemSpec {
@@ -192,6 +205,7 @@ const ITEM_SPECS: ItemSpec[] = [
   { id: 'msd',       side: 'left' },
   { id: 'atx',       side: 'left' },
   { id: 'paste',     side: 'left' },
+  { id: 'gamepad',   side: 'left' },
   { id: 'stats',     side: 'right' },
   { id: 'terminal',  side: 'right' },
 ]
@@ -281,6 +295,7 @@ watch([() => props.layout, floatingCollapsed, minimalDisplayControls], () => {
   overflowMenuOpen.value = false
   pasteOpen.value = false
   openTool.value = null
+  gamepadOpen.value = false
   atxOpen.value = false
   videoPopoverOpen.value = false
   hidPopoverOpen.value = false
@@ -289,6 +304,7 @@ watch([() => props.layout, floatingCollapsed, minimalDisplayControls], () => {
   shortcutsOpen.value = false
   mobileAtxOpen.value = false
   mobilePasteOpen.value = false
+  mobileGamepadOpen.value = false
   void observeLayout()
 })
 
@@ -306,6 +322,13 @@ watch(showPasteText, (visible) => {
   }
 })
 
+watch(showGamepad, (visible) => {
+  if (!visible) {
+    gamepadOpen.value = false
+    mobileGamepadOpen.value = false
+  }
+})
+
 const OVERFLOW_BUTTON_BUDGET_PX = 36
 
 const collapsibleItems = computed(() => {
@@ -314,6 +337,7 @@ const collapsibleItems = computed(() => {
     if (item.id === 'msd' && !showMsd.value) return false
     if (item.id === 'atx' && !showAtx.value) return false
     if (item.id === 'paste' && !showPasteText.value) return false
+    if (item.id === 'gamepad' && !showGamepad.value) return false
     if (item.id === 'stats' && !showStats.value) return false
     if (item.id === 'terminal' && (props.showTerminal === false || !systemStore.platform?.compiled_features?.includes('terminal'))) return false
     return true
@@ -328,7 +352,7 @@ const visibleSet = computed(() => {
   if (isSidebarLayout.value) {
     // Reserve More and a gap between the two groups before assigning vertical slots.
     let available = barHeight.value - coreHeight.value - fixedHeight.value - actionHeight.value - 16
-    const priority: CollapsibleItem[] = ['paste', 'msd', 'atx', 'stats', 'terminal']
+    const priority: CollapsibleItem[] = ['paste', 'gamepad', 'msd', 'atx', 'stats', 'terminal']
     for (const id of priority) {
       if (!collapsibleItems.value.some(item => item.id === id)) continue
       if (available < actionHeight.value) break
@@ -554,6 +578,34 @@ const hasRightOverflow = computed(() => {
             </PopoverContent>
           </Popover>
         </div>
+
+        <!-- Gamepad - Adaptive -->
+        <div v-if="isVisible('gamepad')">
+          <Popover v-model:open="gamepadOpen">
+            <PopoverTrigger as-child>
+              <Button
+                variant="ghost"
+                size="sm"
+                class="h-8 gap-1.5 text-xs"
+                :aria-label="t('actionbar.gamepad')"
+                :title="t('actionbar.gamepad')"
+              >
+                <Gamepad2 class="size-4" />
+                <span v-if="visibleSet.get('gamepad') === 'label'">{{ t('actionbar.gamepad') }}</span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              :class="isSidebarLayout
+                ? 'w-[min(380px,calc(100vw-4.5rem))] p-0'
+                : 'w-[min(380px,90vw)] p-0'"
+              align="start"
+              :side="isSidebarLayout ? 'right' : 'bottom'"
+            >
+              <GamepadModal v-if="gamepadOpen" @close="gamepadOpen = false" />
+            </PopoverContent>
+          </Popover>
+        </div>
+
       </ButtonGroup>
 
       <!-- Right side buttons -->
@@ -666,6 +718,12 @@ const hasRightOverflow = computed(() => {
               {{ t('actionbar.paste') }}
             </DropdownMenuItem>
 
+            <!-- Gamepad -->
+            <DropdownMenuItem v-if="showGamepad && !isVisible('gamepad')" @click="openMobileGamepad">
+              <Gamepad2 class="size-4 mr-2" />
+              {{ t('actionbar.gamepad') }}
+            </DropdownMenuItem>
+
             <DropdownMenuSeparator v-if="hasLeftOverflow && hasRightOverflow" />
 
             <!-- Stats -->
@@ -743,6 +801,21 @@ const hasRightOverflow = computed(() => {
     </SheetContent>
   </Sheet>
 
+  <!-- Mobile Gamepad Sheet -->
+  <Sheet v-if="showGamepad" v-model:open="mobileGamepadOpen">
+    <SheetContent
+      side="bottom"
+      class="max-h-[90dvh] overflow-y-auto"
+      @pointer-down-outside="(e) => guardOutside(mobileGamepadOpenTime, e)"
+      @interact-outside="(e) => guardOutside(mobileGamepadOpenTime, e)"
+    >
+      <SheetHeader class="mb-2">
+        <SheetTitle>{{ t('actionbar.gamepad') }}</SheetTitle>
+      </SheetHeader>
+      <GamepadModal v-if="mobileGamepadOpen" @close="mobileGamepadOpen = false" />
+    </SheetContent>
+  </Sheet>
+
   <!-- Hidden measurement container: renders each collapsible button in both
        icon-only and with-label forms so we can read their real offsetWidth. -->
   <div ref="measureRef" aria-hidden="true" class="console-action-measure fixed pointer-events-none" style="visibility: hidden; top: -9999px; left: -9999px; white-space: nowrap;">
@@ -756,6 +829,9 @@ const hasRightOverflow = computed(() => {
       <!-- Paste -->
       <Button data-measure="paste-icon" variant="ghost" size="sm" class="h-8 gap-1.5 text-xs"><ClipboardPaste class="size-4" /></Button>
       <Button data-measure="paste-label" variant="ghost" size="sm" class="h-8 gap-1.5 text-xs"><ClipboardPaste class="size-4" />{{ t('actionbar.paste') }}</Button>
+      <!-- Gamepad -->
+      <Button data-measure="gamepad-icon" variant="ghost" size="sm" class="h-8 gap-1.5 text-xs"><Gamepad2 class="size-4" /></Button>
+      <Button data-measure="gamepad-label" variant="ghost" size="sm" class="h-8 gap-1.5 text-xs"><Gamepad2 class="size-4" />{{ t('actionbar.gamepad') }}</Button>
       <!-- Stats -->
       <Button data-measure="stats-icon" variant="ghost" size="sm" class="h-8 gap-1.5 text-xs"><BarChart3 class="size-4" /></Button>
       <Button data-measure="stats-label" variant="ghost" size="sm" class="h-8 gap-1.5 text-xs"><BarChart3 class="size-4" />{{ t('actionbar.stats') }}</Button>

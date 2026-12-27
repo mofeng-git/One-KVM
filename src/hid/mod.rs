@@ -25,8 +25,8 @@ pub use crate::events::LedState;
 pub use backend::{HidBackend, HidBackendRuntimeSnapshot, HidBackendType};
 pub use keyboard::CanonicalKey;
 pub use types::{
-    ConsumerEvent, KeyEventType, KeyboardEvent, KeyboardModifiers, MouseButton, MouseEvent,
-    MouseEventType,
+    ConsumerEvent, GamepadReport, KeyEventType, KeyboardEvent, KeyboardModifiers, MouseButton,
+    MouseEvent, MouseEventType,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +128,7 @@ enum QueuedHidEvent {
     Keyboard(KeyboardEvent),
     Mouse(MouseEvent),
     Consumer(ConsumerEvent),
+    Gamepad(GamepadReport),
     Reset,
     Confirmed(
         Box<QueuedHidEvent>,
@@ -325,6 +326,16 @@ impl HidController {
         }
         self.enqueue_event(QueuedHidEvent::Consumer(event)).await
     }
+
+    pub async fn send_gamepad(&self, report: GamepadReport) -> Result<()> {
+        if !self.backend_available.load(Ordering::Acquire) {
+            return Err(AppError::BadRequest(
+                "HID backend not available".to_string(),
+            ));
+        }
+        self.enqueue_event(QueuedHidEvent::Gamepad(report)).await
+    }
+
 
     /// MCP uses acknowledged events so timing starts after the hardware send.
     pub async fn send_keyboard_confirmed(&self, event: KeyboardEvent) -> Result<()> {
@@ -822,6 +833,7 @@ async fn process_hid_event(
             QueuedHidEvent::Keyboard(event) => state.keyboard(event, now),
             QueuedHidEvent::Mouse(event) => state.mouse(event, now),
             QueuedHidEvent::Consumer(event) => state.consumer(event.usage, now),
+            QueuedHidEvent::Gamepad(_) => {}
             QueuedHidEvent::Reset => state.reset(now),
             QueuedHidEvent::Confirmed(..) => unreachable!("nested confirmed HID event"),
         }
@@ -834,6 +846,7 @@ async fn process_hid_event(
                     QueuedHidEvent::Keyboard(ev) => backend.send_keyboard(ev).await,
                     QueuedHidEvent::Mouse(ev) => send_mouse_to_backend(backend.as_ref(), ev).await,
                     QueuedHidEvent::Consumer(ev) => backend.send_consumer(ev).await,
+                    QueuedHidEvent::Gamepad(ev) => backend.send_gamepad(ev).await,
                     QueuedHidEvent::Reset => backend.reset().await,
                     QueuedHidEvent::Confirmed(..) => unreachable!("nested confirmed HID event"),
                 }

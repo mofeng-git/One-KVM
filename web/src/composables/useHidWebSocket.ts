@@ -6,6 +6,7 @@ import {
   encodeKeyboardEvent,
   encodeMouseEvent,
   encodeConsumerEvent,
+  encodeGamepadReport,
   RESP_OK,
   RESP_ERR_HID_UNAVAILABLE,
   RESP_ERR_INVALID_MESSAGE,
@@ -201,6 +202,21 @@ function sendConsumer(event: HidConsumerEvent): Promise<void> {
   })
 }
 
+function sendGamepad(report: Uint8Array): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
+      reject(new Error('WebSocket not connected'))
+      return
+    }
+    try {
+      wsInstance.send(encodeGamepadReport(report))
+      resolve()
+    } catch (err) {
+      reject(err)
+    }
+  })
+}
+
 export function useHidWebSocket() {
   return {
     connected,
@@ -213,6 +229,7 @@ export function useHidWebSocket() {
     sendKeyboard,
     sendMouse,
     sendConsumer,
+    sendGamepad,
   }
 }
 
