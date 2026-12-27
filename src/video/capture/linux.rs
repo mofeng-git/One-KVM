@@ -652,8 +652,11 @@ impl CaptureStream {
         // A fresh export object forces a fresh device mapping of this completed
         // frame. Reuse the actual capture allocation, not a stale attachment.
         // Reuse the MPP imports from export_dmabufs() by default. Set
-        // ONE_KVM_DMABUF_REUSE=0 to refresh attachments on older BSPs.
-        let fresh_fd = if !native_hdmi && !reuse_uvc_dma_imports() {
+        // ONE_KVM_DMABUF_REUSE=0 to refresh attachments on older UVC BSPs.
+        // CSI bridges (RK628/rkcif) expose coherent GEM buffers imported once
+        // at encoder startup; re-exporting per frame can corrupt macroblock
+        // rows on 2K/4K streams.
+        let fresh_fd = if !native_hdmi && self.bridge_kind.is_none() && !reuse_uvc_dma_imports() {
             Some(
                 ioctl::expbuf(
                     &self.fd,
