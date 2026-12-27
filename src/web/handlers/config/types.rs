@@ -43,6 +43,7 @@ pub struct VideoConfigUpdate {
     pub height: Option<u32>,
     pub fps: Option<u32>,
     pub quality: Option<u32>,
+    pub edid: Option<String>,
 }
 
 impl VideoConfigUpdate {
@@ -110,6 +111,9 @@ impl VideoConfigUpdate {
         }
         if let Some(quality) = self.quality {
             config.quality = quality;
+        }
+        if let Some(ref edid) = self.edid {
+            config.edid = edid.clone();
         }
     }
 }

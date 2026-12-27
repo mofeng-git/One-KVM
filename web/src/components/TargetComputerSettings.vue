@@ -296,6 +296,7 @@ function saveVideo() {
       height: height || stored?.height || 1080,
       fps: video.fps.value ?? stored?.fps ?? 30,
       quality: stored?.quality ?? 80,
+      edid: stored?.edid ?? '',
     },
   })
 }

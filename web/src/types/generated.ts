@@ -15,6 +15,7 @@ export interface VideoConfig {
 	height: number;
 	fps: number;
 	quality: number;
+	edid: string;
 }
 
 export interface MouseJigglerConfig {
