@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import {
   Popover,
@@ -31,6 +32,7 @@ import {
 import { getVideoFormatState, isVideoFormatSelectable } from '@/lib/video-format-support'
 import { toConfigFps } from '@/lib/fps'
 import { formatVideoDeviceLabel } from '@/lib/video-device-label'
+import { edidPresets } from '@/lib/edidPresets'
 import { useConfigStore } from '@/stores/config'
 import { useVideoDeviceConfiguration } from '@/composables/useVideoDeviceConfiguration'
 import { isWebCodecsAvailable } from '@/composables/useH264Direct'
@@ -156,6 +158,7 @@ const selectedDevice = ref<string>('')
 const selectedFormat = ref<string>('')
 const selectedResolution = ref<string>('')
 const selectedFps = ref<number | null>(30)
+const selectedEdid = ref<string>('')
 const selectedBitratePreset = ref<'Speed' | 'Balanced' | 'Quality'>('Balanced')
 const isDirty = ref(false)
 
@@ -192,6 +195,7 @@ const currentConfig = computed(() => ({
   width: configStore.video?.width || 1920,
   height: configStore.video?.height || 1080,
   fps: configStore.video?.fps || 30,
+  edid: configStore.video?.edid || '',
 }))
 
 const buttonText = computed(() => t('actionbar.videoConfig'))
@@ -307,6 +311,7 @@ function initializeFromCurrent() {
   selectedFormat.value = config.format
   selectedResolution.value = `${config.width}x${config.height}`
   selectedFps.value = config.fps
+  selectedEdid.value = config.edid || ''
   isDirty.value = false
 }
 
@@ -317,7 +322,8 @@ function syncFromCurrentIfChanged() {
   if (selectedDevice.value === config.device
       && selectedFormat.value === config.format
       && selectedResolution.value === nextResolution
-      && selectedFps.value === config.fps) {
+      && selectedFps.value === config.fps
+      && selectedEdid.value === (config.edid || '')) {
     return
   }
 
@@ -325,6 +331,7 @@ function syncFromCurrentIfChanged() {
   selectedFormat.value = config.format
   selectedResolution.value = nextResolution
   selectedFps.value = config.fps
+  selectedEdid.value = config.edid || ''
   isDirty.value = false
 }
 
@@ -438,19 +445,40 @@ function handleBitratePresetChange(preset: 'Speed' | 'Balanced' | 'Quality') {
   }
 }
 
+const edidCapable = computed(() => selectedDeviceInfo.value?.edid_supported === true)
+const availableEdidPresets = computed(() => edidPresets.filter(preset =>
+  !preset.bridgeKind || preset.bridgeKind === selectedDeviceInfo.value?.bridge_kind))
+const selectedEdidPresetId = computed(() => {
+  if (!selectedEdid.value) return 'default'
+  const preset = availableEdidPresets.value.find(p => p.hex.toLowerCase() === selectedEdid.value.toLowerCase())
+  return preset?.id ?? 'custom'
+})
+function handleEdidPresetChange(value: unknown) {
+  if (typeof value !== 'string') return
+  if (value === 'default') selectedEdid.value = ''
+  else if (value === 'custom') {
+    if (!selectedEdid.value) selectedEdid.value = '00'
+  } else {
+    const preset = availableEdidPresets.value.find(p => p.id === value)
+    if (preset) selectedEdid.value = preset.hex
+  }
+  isDirty.value = true
+}
+
 async function applyVideoConfig() {
   const [width, height] = selectedResolution.value.split('x').map(Number)
 
   applying.value = true
   try {
     await configStore.updateVideo(isSourceFollowing.value
-      ? { device: selectedDevice.value }
+      ? { device: selectedDevice.value, ...(edidCapable.value ? { edid: selectedEdid.value } : {}) }
       : {
           device: selectedDevice.value,
           format: selectedFormat.value,
           width,
           height,
           fps: toConfigFps(selectedFps.value ?? 30),
+          ...(edidCapable.value ? { edid: selectedEdid.value } : {}),
         })
 
     isDirty.value = false
@@ -765,6 +793,31 @@ watch(
             @update:fps="handleFpsChange"
             @refresh="refreshInputStatus"
           />
+
+          <div v-if="edidCapable" class="space-y-2">
+            <Label class="text-xs text-muted-foreground">{{ t('settingsUi.edid') }}</Label>
+            <Select :model-value="selectedEdidPresetId" @update:model-value="handleEdidPresetChange">
+              <SelectTrigger size="sm" class="w-full text-xs">
+                <span class="min-w-0 truncate">
+                  {{ selectedEdidPresetId === 'default' ? t('settingsUi.edidDefault') : selectedEdidPresetId === 'custom' ? t('settingsUi.edidCustom') : availableEdidPresets.find(p => p.id === selectedEdidPresetId)?.name }}
+                </span>
+              </SelectTrigger>
+              <SelectContent class="max-w-[min(360px,calc(100vw-2rem))]">
+                <SelectItem value="default" class="text-xs">{{ t('settingsUi.edidDefault') }}</SelectItem>
+                <SelectItem v-for="preset in availableEdidPresets" :key="preset.id" :value="preset.id" class="text-xs">
+                  {{ preset.name }}
+                </SelectItem>
+                <SelectItem value="custom" class="text-xs">{{ t('settingsUi.edidCustom') }}</SelectItem>
+              </SelectContent>
+            </Select>
+            <Input
+              v-if="selectedEdidPresetId === 'custom'"
+              v-model="selectedEdid"
+              :placeholder="t('settingsUi.edidPlaceholder')"
+              class="font-mono text-[11px]"
+              @input="isDirty = true"
+            />
+          </div>
 
           <!-- Apply Button -->
           <Button

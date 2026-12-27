@@ -1,4 +1,8 @@
 export const settingsUiZh = {
+  edid: 'EDID',
+  edidDefault: 'One-KVM 1080p60hz（默认）',
+  edidCustom: '自定义 EDID（hex）',
+  edidPlaceholder: '粘贴 256 字节 EDID 的 512 位 hex；留空表示使用默认',
   watchdogAutoReset: '启用自动复位',
   deviceControls: '设备操作',
   deviceControlsHelp: '管理运行 One-KVM 的设备',
@@ -57,6 +61,10 @@ export const settingsUiZh = {
   checkUpdates: '检查更新',
 }
 export const settingsUiEn = {
+  edid: 'EDID',
+  edidDefault: 'One-KVM 1080p60hz (Default)',
+  edidCustom: 'Custom EDID (hex)',
+  edidPlaceholder: 'Paste 512 hex chars (256-byte EDID); leave empty for default',
   watchdogAutoReset: 'Enable automatic recovery',
   deviceControls: 'Device controls',
   deviceControlsHelp: 'Manage the device running One-KVM',
