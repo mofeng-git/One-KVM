@@ -59,29 +59,11 @@ Open `http://<device-ip>:8080` in your browser. If you installed One-KVM from th
 | Audio capture | WASAPI | ALSA | ALSA | ALSA | ALSA | ALSA | ALSA |
 | ATX power control | Serial relay, WOL | Serial relay, USB HID relay, WOL | GPIO, serial relay, USB HID relay, WOL | GPIO, serial relay, USB HID relay, WOL | Serial relay, USB HID relay, WOL | GPIO, serial relay, USB HID relay, WOL | GPIO, serial relay, USB HID relay, WOL |
 
-**Video codecs**
-
-Hardware encoders support H.264 and H.265. VA-API also supports VP8 and VP9. Hardware decoding is limited to MJPEG through RKMPP or V4L2 M2M. On Amlogic devices, these features require the One-KVM author's Amlogic V4L2 M2M driver.
-
-**What the official builds include**
-
-- **Linux AMD64** ships with FFmpeg hardware encoders for VA-API and QSV. To use NVENC or AMF, compile One-KVM against FFmpeg with the corresponding encoders enabled.
-- **Linux ARM64** DEB packages and Docker images enable the `allwinner` feature and include the `libvencoder` runtime libraries. The device must expose `/dev/cedar_dev_ve2`, as on the A733.
-- **OpenWrt ARM64 and ARMv7** enable the `rkmpp` feature and support RKMPP and V4L2 M2M encoding. The ARM64 musl build omits `allwinner`.
-- **OpenWrt x64** supports hardware encoding through V4L2 M2M only. VA-API and QSV are unavailable in this build.
-
-**USB OTG and kernel requirements**
-
-OTG keyboard and mouse input, virtual media, USB microphone forwarding and USB network sharing require Linux USB Gadget, configfs and a USB device controller (UDC). Most AMD64 machines lack a UDC. On ARM devices running OpenWrt, install the USB Gadget kernel modules for the features you plan to use.
-
-See [One-KVM-OS](https://github.com/mofeng-git/One-KVM-OS) for kernel configuration and patches.
-
-- **USB Gadget** requires `CONFIG_USB_GADGET`, `CONFIG_USB_CONFIGFS` and the relevant functions (`F_HID`, `F_MASS_STORAGE`, `F_UAC1/UAC2` or `F_NCM/ECM/RNDIS`). Set the USB controller to peripheral or dual-role mode in the device tree.
-- **HID** remote wakeup and reliable unbinding and rebinding require the PiKVM `f_hid` and DWC2 patches (`1001`–`1003`).
-- **Virtual media** uses the mass storage patches (`2001`, `2002`) for virtual CD-ROM support and separate SCSI inquiry strings for flash drives and CD-ROMs.
-- **USB audio** requires the `u_audio` patch (`6001`) to fix initialization during suspend.
-- **Amlogic** requires the complete Linux 6.12 patch series in `vendor/meson-codec`, VDEC/HCODEC device tree nodes, `CONFIG_VIDEO_MESON_VENC`, `CONFIG_VIDEO_MESON_VDEC`, CMA and codec firmware. These enable H.264 encoding on the S805, S905 and S912, HEVC encoding on the S912/GXM, and MJPEG decoding on the S805.
-- **Rockchip** requires a BSP kernel with MPP support and enabled MPP nodes in the board's device tree.
+> Additional notes
+> - **Video codecs.** Hardware encoders support H.264 and H.265. VA-API also supports VP8 and VP9. Hardware decoding is limited to MJPEG through RKMPP or V4L2 M2M. On Amlogic devices, these features require the One-KVM author's Amlogic V4L2 M2M driver.
+> - **Official Linux and OpenWrt builds.** Linux AMD64 ships with FFmpeg hardware encoders for VA-API and QSV. To use NVENC or AMF, compile One-KVM against FFmpeg with the corresponding encoders enabled. Linux ARM64 DEB packages and Docker images enable the `allwinner` feature and include the `libvencoder` runtime libraries. The device must expose `/dev/cedar_dev_ve2`, as on the A733. OpenWrt ARM64 and ARMv7 enable the `rkmpp` feature and support RKMPP and V4L2 M2M encoding. The ARM64 musl build omits `allwinner`. OpenWrt x64 supports hardware encoding through V4L2 M2M only. VA-API and QSV are unavailable in this build.
+> - **Kernel requirements.** See [One-KVM-OS](https://github.com/mofeng-git/One-KVM-OS) for kernel configuration and patches. USB Gadget requires `CONFIG_USB_GADGET`, `CONFIG_USB_CONFIGFS` and the relevant functions (`F_HID`, `F_MASS_STORAGE`, `F_UAC1/UAC2` or `F_NCM/ECM/RNDIS`). Set the USB controller to peripheral or dual-role mode in the device tree. HID remote wakeup and reliable unbinding and rebinding require the PiKVM `f_hid` and DWC2 patches (`1001`–`1003`). Virtual media uses the mass storage patches (`2001`, `2002`) for virtual CD-ROM support and separate SCSI inquiry strings for flash drives and CD-ROMs. USB audio requires the `u_audio` patch (`6001`) to fix initialization during suspend. Amlogic requires the complete Linux 6.12 patch series in `vendor/meson-codec`, VDEC/HCODEC device tree nodes, `CONFIG_VIDEO_MESON_VENC`, `CONFIG_VIDEO_MESON_VDEC`, CMA and codec firmware. These enable H.264 encoding on the S805, S905 and S912, HEVC encoding on the S912/GXM, and MJPEG decoding on the S805. Rockchip requires a BSP kernel with MPP support and enabled MPP nodes in the board's device tree.
+> - **USB OTG.** Keyboard and mouse input, virtual media, USB microphone forwarding and USB network sharing require Linux USB Gadget, configfs and a USB device controller (UDC). Most AMD64 machines lack a UDC. On ARM devices running OpenWrt, install the USB Gadget kernel modules for the features you plan to use.
 
 ## Building from source
 
