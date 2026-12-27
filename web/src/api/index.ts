@@ -415,6 +415,36 @@ function mapButton(button?: 'left' | 'right' | 'middle'): number | undefined {
   return buttonMap[button]
 }
 
+export interface ClipboardStatus {
+  connected: boolean
+  has_text: boolean
+  revision: number
+  updated_at_ms: number | null
+  error: string | null
+}
+
+export const clipboardApi = {
+  status: () =>
+    request<ClipboardStatus>('/clipboard/status', {}, { toastOnError: false }),
+
+  latest: () =>
+    request<{ success: boolean; text: string | null }>(
+      '/clipboard/latest',
+      {},
+      { toastOnError: false },
+    ),
+
+  send: (text: string) =>
+    request<{ success: boolean; message?: string | null }>(
+      '/clipboard/send',
+      {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      },
+      { toastOnError: false },
+    ),
+}
+
 export const hidApi = {
   status: () =>
     request<{

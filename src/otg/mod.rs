@@ -1,6 +1,8 @@
 //! USB OTG composite gadget (HID + MSD + Ethernet).
 
 #[cfg(unix)]
+pub mod acm;
+#[cfg(unix)]
 pub mod bridge;
 #[cfg(unix)]
 pub mod configfs;

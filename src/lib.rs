@@ -5,6 +5,7 @@ compile_error!("One-KVM supports Linux and Windows targets only.");
 pub mod atx;
 pub mod audio;
 pub mod auth;
+pub mod clipboard;
 pub mod config;
 pub mod db;
 pub mod diagnostics;
