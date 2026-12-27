@@ -21,6 +21,7 @@ impl InputSink for HidController {
             HidChannelEvent::Keyboard(e) => self.send_keyboard(e).await,
             HidChannelEvent::Mouse(e) => self.send_mouse(e).await,
             HidChannelEvent::Consumer(e) => self.send_consumer(e).await,
+            HidChannelEvent::KeyboardBatch(events) => self.send_keyboard_batch(events).await,
         }
     }
 }
@@ -48,6 +49,21 @@ impl HeldInputs {
                         MouseEventType::Down => self.buttons |= button.to_hid_bit(),
                         MouseEventType::Up => self.buttons &= !button.to_hid_bit(),
                         _ => {}
+                    }
+                }
+            }
+            HidChannelEvent::KeyboardBatch(events) => {
+                for event in events {
+                    if event.event_type == KeyEventType::Down {
+                        if event.key.is_modifier() {
+                            self.modifiers = event.modifiers.to_hid_byte();
+                        } else {
+                            self.keys.insert(event.key);
+                        }
+                    } else if event.key.is_modifier() {
+                        self.modifiers = event.modifiers.to_hid_byte();
+                    } else {
+                        self.keys.remove(&event.key);
                     }
                 }
             }

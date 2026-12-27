@@ -416,6 +416,44 @@ impl OtgBackend {
         missing
     }
 
+    fn send_keyboard_event(&self, event: &KeyboardEvent) -> Result<()> {
+        let usb_key = event.key.to_hid_usage();
+
+        if event.key.is_modifier() {
+            let mut state = self.keyboard_state.lock();
+
+            if let Some(bit) = event.key.modifier_bit() {
+                match event.event_type {
+                    KeyEventType::Down => state.modifiers |= bit,
+                    KeyEventType::Up => state.modifiers &= !bit,
+                }
+            }
+
+            let report = state.clone();
+            drop(state);
+
+            self.send_keyboard_report(&report)
+        } else {
+            let mut state = self.keyboard_state.lock();
+
+            state.modifiers = event.modifiers.to_hid_byte();
+
+            match event.event_type {
+                KeyEventType::Down => {
+                    state.add_key(usb_key);
+                }
+                KeyEventType::Up => {
+                    state.remove_key(usb_key);
+                }
+            }
+
+            let report = state.clone();
+            drop(state);
+
+            self.send_keyboard_report(&report)
+        }
+    }
+
     fn send_keyboard_report(&self, report: &KeyboardReport) -> Result<()> {
         self.send_keyboard_report_impl(report, false)
     }
@@ -975,42 +1013,22 @@ impl HidBackend for OtgBackend {
     }
 
     async fn send_keyboard(&self, event: KeyboardEvent) -> Result<()> {
-        let usb_key = event.key.to_hid_usage();
+        self.send_keyboard_event(&event)
+    }
 
-        if event.key.is_modifier() {
-            let mut state = self.keyboard_state.lock();
-
-            if let Some(bit) = event.key.modifier_bit() {
-                match event.event_type {
-                    KeyEventType::Down => state.modifiers |= bit,
-                    KeyEventType::Up => state.modifiers &= !bit,
-                }
+    async fn send_keyboard_batch(&self, events: &[KeyboardEvent]) -> Result<()> {
+        // Windows Alt+hex input needs paced HID reports. Pacing also keeps
+        // Ctrl+Alt+letter from being treated as an application accelerator.
+        for (index, event) in events.iter().enumerate() {
+            self.send_keyboard_event(event)?;
+            if index + 1 < events.len() {
+                let delay_ms = match event.event_type {
+                    KeyEventType::Down => 8,
+                    KeyEventType::Up => 4,
+                };
+                std::thread::sleep(Duration::from_millis(delay_ms));
             }
-
-            let report = state.clone();
-            drop(state);
-
-            self.send_keyboard_report(&report)?;
-        } else {
-            let mut state = self.keyboard_state.lock();
-
-            state.modifiers = event.modifiers.to_hid_byte();
-
-            match event.event_type {
-                KeyEventType::Down => {
-                    state.add_key(usb_key);
-                }
-                KeyEventType::Up => {
-                    state.remove_key(usb_key);
-                }
-            }
-
-            let report = state.clone();
-            drop(state);
-
-            self.send_keyboard_report(&report)?;
         }
-
         Ok(())
     }
 

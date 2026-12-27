@@ -45,6 +45,8 @@ use super::{
 pub const MSG_KEYBOARD: u8 = 0x01;
 pub const MSG_MOUSE: u8 = 0x02;
 pub const MSG_CONSUMER: u8 = 0x03;
+pub const MSG_KEYBOARD_BATCH: u8 = 0x05;
+pub const KEYBOARD_BATCH_MAX: usize = 64;
 
 pub const KB_EVENT_DOWN: u8 = 0x00;
 pub const KB_EVENT_UP: u8 = 0x01;
@@ -60,6 +62,7 @@ pub enum HidChannelEvent {
     Keyboard(KeyboardEvent),
     Mouse(MouseEvent),
     Consumer(ConsumerEvent),
+    KeyboardBatch(Vec<KeyboardEvent>),
 }
 
 pub fn parse_hid_message(data: &[u8]) -> Option<HidChannelEvent> {
@@ -74,6 +77,7 @@ pub fn parse_hid_message(data: &[u8]) -> Option<HidChannelEvent> {
         MSG_KEYBOARD => parse_keyboard_message(&data[1..]),
         MSG_MOUSE => parse_mouse_message(&data[1..]),
         MSG_CONSUMER => parse_consumer_message(&data[1..]),
+        MSG_KEYBOARD_BATCH => parse_keyboard_batch_message(&data[1..]),
         _ => {
             warn!("Unknown HID message type: 0x{:02X}", msg_type);
             None
@@ -179,6 +183,54 @@ fn parse_consumer_message(data: &[u8]) -> Option<HidChannelEvent> {
 
     Some(HidChannelEvent::Consumer(ConsumerEvent { usage }))
 }
+
+fn parse_keyboard_modifiers(byte: u8) -> KeyboardModifiers {
+    KeyboardModifiers {
+        left_ctrl: byte & 0x01 != 0,
+        left_shift: byte & 0x02 != 0,
+        left_alt: byte & 0x04 != 0,
+        left_meta: byte & 0x08 != 0,
+        right_ctrl: byte & 0x10 != 0,
+        right_shift: byte & 0x20 != 0,
+        right_alt: byte & 0x40 != 0,
+        right_meta: byte & 0x80 != 0,
+    }
+}
+
+fn parse_keyboard_batch_message(data: &[u8]) -> Option<HidChannelEvent> {
+    if data.is_empty() {
+        warn!("Keyboard batch message is empty");
+        return None;
+    }
+    let count = data[0] as usize;
+    if count == 0 || count > KEYBOARD_BATCH_MAX || data.len() < 1 + count * 3 {
+        warn!("Keyboard batch message has invalid length");
+        return None;
+    }
+    let mut events = Vec::with_capacity(count);
+    for index in 0..count {
+        let offset = 1 + index * 3;
+        let event_type = match data[offset] {
+            KB_EVENT_DOWN => KeyEventType::Down,
+            KB_EVENT_UP => KeyEventType::Up,
+            value => {
+                warn!("Unknown keyboard batch event type: 0x{:02X}", value);
+                return None;
+            }
+        };
+        let Some(key) = CanonicalKey::from_hid_usage(data[offset + 1]) else {
+            warn!("Unknown keyboard batch key code: 0x{:02X}", data[offset + 1]);
+            return None;
+        };
+        events.push(KeyboardEvent {
+            event_type,
+            key,
+            modifiers: parse_keyboard_modifiers(data[offset + 2]),
+        });
+    }
+    Some(HidChannelEvent::KeyboardBatch(events))
+}
+
 
 pub fn encode_keyboard_event(event: &KeyboardEvent) -> Vec<u8> {
     let event_type = match event.event_type {
