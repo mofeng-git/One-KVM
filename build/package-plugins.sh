@@ -6,13 +6,16 @@ cd "$project_dir"
 
 target="${1:-$(rustc -vV | sed -n 's/^host: //p')}"
 if (( $# > 0 )); then shift; fi
-if (( $# == 0 )); then
+cargo_tool=("${ONE_KVM_PLUGIN_CARGO:-cargo}")
+if [[ "$target" == *-windows-msvc ]]; then
+    cargo_tool=(cargo xwin)
+    if (( $# == 0 )); then set -- rustdesk vnc rtsp airferry ttyd; fi
+elif (( $# == 0 )); then
     set -- rustdesk vnc rtsp easytier airferry easyfrp frpc gostc ttyd
     case "$target" in
         x86_64-*-linux-*|aarch64-*-linux-*) set -- "$@" pxe ;;
     esac
 fi
-cargo_tool="${ONE_KVM_PLUGIN_CARGO:-cargo}"
 target_dir="${CARGO_TARGET_DIR:-target}"
 mkdir -p "$target_dir"
 df -h "$target_dir"
@@ -54,7 +57,7 @@ for plugin in "$@"; do
     packages+=(-p "one-kvm-plugin-$plugin")
 done
 
-"$cargo_tool" build --release --locked --target "$target" --target-dir "$target_dir" "${packages[@]}"
+"${cargo_tool[@]}" build --release --locked --target "$target" --target-dir "$target_dir" "${packages[@]}"
 extension=
 if [[ "$target" == *windows* ]]; then extension=.exe; fi
 for plugin in "$@"; do

@@ -1,13 +1,10 @@
 #[cfg(unix)]
-use axum::{
-    extract::DefaultBodyLimit,
-    routing::{delete, put},
-};
+use axum::{extract::DefaultBodyLimit, routing::delete};
 use axum::{
     http::StatusCode,
     middleware,
     response::IntoResponse,
-    routing::{any, get, patch, post},
+    routing::{any, get, patch, post, put},
     Json, Router,
 };
 use std::sync::Arc;

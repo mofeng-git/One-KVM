@@ -1441,6 +1441,13 @@ mod tests {
     }
 
     #[test]
+    fn test_nv21_to_nv12() {
+        let mut dst = [0; 6];
+        nv21_to_nv12(&[1, 2, 3, 4, 90, 40], &mut dst, 2, 2).unwrap();
+        assert_eq!(dst, [1, 2, 3, 4, 40, 90]);
+    }
+
+    #[test]
     fn test_bgr24_to_nv12() {
         let src = [0u8; 2 * 2 * 3];
         let mut dst = [0xffu8; 2 * 2 * 3 / 2];
