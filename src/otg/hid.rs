@@ -40,7 +40,9 @@ impl HidFunctionType {
 
     pub fn report_length(&self, _keyboard_leds: bool) -> u8 {
         match self {
-            HidFunctionType::Keyboard => 8,
+            // f_hid uses report_length as the endpoint's maximum packet size.
+            // Keep 8-byte boot reports short to avoid duplicate keys on AMI Aptio.
+            HidFunctionType::Keyboard => 16,
             HidFunctionType::MouseRelative => 4,
             HidFunctionType::MouseAbsolute => 6,
             HidFunctionType::ConsumerControl => 2,
@@ -188,9 +190,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keyboard_reports_use_short_packets_with_or_without_leds() {
+        let report = crate::hid::types::KeyboardReport::default().to_bytes();
+        assert_eq!(report.len(), 8);
+        for leds in [false, true] {
+            let gadget = tempfile::tempdir().unwrap();
+            let keyboard = HidFunction::keyboard(0, leds);
+            keyboard.create(gadget.path()).unwrap();
+            let path = keyboard.function_path(gadget.path()).join("report_length");
+            let max_packet = std::fs::read_to_string(path).unwrap();
+            let max_packet = max_packet.trim().parse::<usize>().unwrap();
+            assert!(report.len() < max_packet);
+            assert_eq!(max_packet, 16);
+        }
+    }
+
+    #[test]
     fn test_hid_function_types() {
-        assert_eq!(HidFunctionType::Keyboard.report_length(false), 8);
-        assert_eq!(HidFunctionType::Keyboard.report_length(true), 8);
         assert_eq!(HidFunctionType::MouseRelative.report_length(false), 4);
         assert_eq!(HidFunctionType::MouseAbsolute.report_length(false), 6);
     }
