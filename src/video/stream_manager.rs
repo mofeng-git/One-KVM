@@ -110,6 +110,13 @@ pub struct VideoStreamManager {
     transition_id: RwLock<Option<String>>,
 }
 
+#[cfg(target_os = "linux")]
+fn has_video4linux_nodes() -> bool {
+    std::fs::read_dir("/sys/class/video4linux")
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false)
+}
+
 impl VideoStreamManager {
     /// Create a new video stream manager with WebRtcStreamer
     pub fn with_webrtc_streamer(
@@ -143,6 +150,43 @@ impl VideoStreamManager {
                 tracing::warn!("Persistent capture waiting for capture device: {}", error);
             }
         }
+    }
+
+    /// Retry auto-detection when One-KVM started before the capture card was
+    /// enumerated. Called periodically by the runtime supervisor.
+    pub async fn retry_missing_video_device(self: &Arc<Self>) -> bool {
+        if self.is_switching() || self.is_config_changing() {
+            return false;
+        }
+        if self.streamer.current_device().await.is_some() {
+            return false;
+        }
+        let state = self.streamer.state().await;
+        if state != StreamerState::Uninitialized && state != StreamerState::Busy {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        if !has_video4linux_nodes() {
+            return false;
+        }
+        match self.streamer.list_devices().await {
+            Ok(devices) if devices.is_empty() => return false,
+            Ok(_) => {}
+            Err(error) => {
+                debug!("Late video device probe failed: {}", error);
+                return false;
+            }
+        }
+
+        if let Err(error) = self.streamer.init_auto().await {
+            warn!("Failed to initialize late capture device: {}", error);
+            return false;
+        }
+        info!("Capture device became available after startup; initializing video");
+        if let Err(error) = self.start().await {
+            warn!("Failed to start video after late capture device detection: {}", error);
+        }
+        true
     }
 
     /// Check if mode switching is in progress
@@ -209,14 +253,9 @@ impl VideoStreamManager {
         info!("Initializing video stream manager with mode: {:?}", mode);
         *self.mode.write().await = mode.clone();
 
-        // A failed fixed-device configuration can leave the streamer in a transient
-        // state without a capture device. Treat that the same as an uninitialized
-        // streamer so the advertised auto-detection fallback actually runs.
-        let state = self.streamer.state().await;
-        let (device_path, _, _, _, _) = self.streamer.current_capture_config().await;
-        let needs_init = state == StreamerState::Uninitialized || device_path.is_none();
-
-        if needs_init {
+        // Treat a missing capture device the same as an uninitialized streamer
+        // so the advertised auto-detection fallback actually runs.
+        if self.streamer.needs_initialization().await {
             self.streamer.init_auto().await?;
         }
 
@@ -325,7 +364,7 @@ impl VideoStreamManager {
     /// Ensure video capture is running (for WebRTC mode)
     async fn ensure_video_capture_running(self: &Arc<Self>) -> Result<()> {
         // Initialize streamer if not already initialized (for config discovery)
-        if self.streamer.state().await == StreamerState::Uninitialized {
+        if self.streamer.needs_initialization().await {
             info!("Initializing video capture for WebRTC (ensure)");
             if let Err(e) = self.streamer.init_auto().await {
                 error!("Failed to initialize video capture: {}", e);
@@ -429,7 +468,7 @@ impl VideoStreamManager {
                 // WebRTC mode: configure direct capture for encoder pipeline
                 info!("Activating WebRTC mode");
 
-                if self.streamer.state().await == StreamerState::Uninitialized {
+                if self.streamer.needs_initialization().await {
                     info!("Initializing video capture for WebRTC");
                     if let Err(e) = self.streamer.init_auto().await {
                         error!("Failed to initialize video capture for WebRTC: {}", e);
@@ -572,7 +611,7 @@ impl VideoStreamManager {
             }
             StreamMode::WebRTC => {
                 // Ensure device is initialized for config discovery
-                if self.streamer.state().await == StreamerState::Uninitialized {
+                if self.streamer.needs_initialization().await {
                     self.streamer.init_auto().await?;
                 }
 
@@ -612,6 +651,7 @@ impl VideoStreamManager {
         let stats = self.stats().await;
         let state = self.streamer.state().await;
         let device = self.streamer.current_device().await;
+        let has_device = device.is_some();
         let mode = self.mode.read().await.clone();
 
         // For WebRTC mode, return specific codec type (h264, h265, vp8, vp9)
@@ -625,7 +665,7 @@ impl VideoStreamManager {
         };
 
         VideoDeviceInfo {
-            available: state != StreamerState::Uninitialized,
+            available: state != StreamerState::Uninitialized && has_device,
             device: device.map(|d| d.path.display().to_string()),
             format: stats.format,
             resolution: stats.resolution,
@@ -713,7 +753,7 @@ impl VideoStreamManager {
         &self,
     ) -> Option<crate::video::pipeline::EncodedVideoFrameReceiver> {
         // 1. Ensure video capture is initialized (for config discovery)
-        if self.streamer.state().await == StreamerState::Uninitialized {
+        if self.streamer.needs_initialization().await {
             tracing::info!("Initializing video capture for encoded frame subscription");
             if let Err(e) = self.streamer.init_auto().await {
                 tracing::error!(
@@ -752,7 +792,7 @@ impl VideoStreamManager {
         // Preserve a running pipeline's negotiated/source-following geometry.
         // Syncing the MJPEG configuration on every snapshot could restart WebRTC viewers.
         if self.webrtc_streamer.get_pipeline_config().await.is_none() {
-            if self.streamer.state().await == StreamerState::Uninitialized {
+            if self.streamer.needs_initialization().await {
                 self.streamer.init_auto().await?;
             }
             self.sync_webrtc_capture_source("for snapshot").await;
