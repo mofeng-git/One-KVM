@@ -88,6 +88,13 @@ pub trait HidBackend: Send + Sync {
 
     async fn send_keyboard(&self, event: KeyboardEvent) -> Result<()>;
 
+    async fn send_keyboard_batch(&self, events: &[KeyboardEvent]) -> Result<()> {
+        for event in events {
+            self.send_keyboard(event.clone()).await?;
+        }
+        Ok(())
+    }
+
     async fn send_mouse(&self, event: MouseEvent) -> Result<()>;
 
     async fn send_consumer(&self, _event: ConsumerEvent) -> Result<()> {

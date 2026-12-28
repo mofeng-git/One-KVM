@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Progress } from '@/components/ui/progress'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 import { CornerDownLeft, Square, AlertCircle } from 'lucide-vue-next'
-import { charToKey, analyzeText } from '@/lib/charToHid'
+import {
+  analyzeText,
+  buildKeySequence,
+  type PasteRemoteOs,
+} from '@/lib/charToHid'
 import { hidApi } from '@/api'
 
 const emit = defineEmits<{
@@ -22,16 +27,47 @@ const progress = ref(0)
 const currentChar = ref(0)
 const totalChars = ref(0)
 const abortController = ref<AbortController | null>(null)
+const typingDelay = ref(0)
 
-const typingDelay = ref(10)
+const REMOTE_OS_STORAGE_KEY = 'one-kvm.paste.remote-os'
+const remoteOs = ref<PasteRemoteOs>(loadRemoteOs())
+
+function loadRemoteOs(): PasteRemoteOs {
+  try {
+    const saved = localStorage.getItem(REMOTE_OS_STORAGE_KEY)
+    if (saved === 'windows' || saved === 'macos' || saved === 'linux') return saved
+  } catch {
+  }
+  return 'none'
+}
+
+watch(remoteOs, (value) => {
+  try {
+    localStorage.setItem(REMOTE_OS_STORAGE_KEY, value)
+  } catch {
+  }
+})
 
 const textAnalysis = computed(() => {
   if (!text.value) return null
-  return analyzeText(text.value)
+  return analyzeText(text.value, remoteOs.value)
 })
 
 const hasUntypableChars = computed(() => {
   return textAnalysis.value && textAnalysis.value.untypable > 0
+})
+
+const remoteOsHint = computed(() => {
+  switch (remoteOs.value) {
+    case 'windows':
+      return t('paste.remoteOsHintWindows')
+    case 'macos':
+      return t('paste.remoteOsHintMacos')
+    case 'linux':
+      return t('paste.remoteOsHintLinux')
+    default:
+      return ''
+  }
 })
 
 onMounted(() => {
@@ -56,36 +92,23 @@ function sleep(ms: number): Promise<void> {
 async function typeChar(char: string, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return false
 
-  const mapping = charToKey(char)
-  if (!mapping) {
+  const strokes = buildKeySequence(char, remoteOs.value)
+  if (!strokes) {
     return true
   }
 
-  const { key, shift } = mapping
-  const modifier = shift ? 0x02 : 0
-
   try {
-    await hidApi.keyboard('down', key, modifier)
-
-    await sleep(5)
-
-    if (signal.aborted) {
-      // Even if aborted, still send keyup to release the key
-      await hidApi.keyboard('up', key, modifier)
-      return false
+    // Send one character's complete HID sequence as a single queued batch.
+    // The device paces reports (8ms down / 4ms up) and sends them atomically,
+    // avoiding both HID queue overflow and Windows Alt+hex timing losses.
+    await hidApi.keyboardBatch(strokes)
+    if (!signal.aborted) {
+      const delay = strokes.length > 2 ? 100 : 20
+      await sleep(delay)
     }
-
-    await hidApi.keyboard('up', key, modifier)
-
-    await sleep(2)
-
-    return true
+    return !signal.aborted
   } catch (error) {
     console.error('[Paste] Failed to type character:', char, error)
-    try {
-      await hidApi.keyboard('up', key, modifier)
-    } catch {
-    }
     return false
   }
 }
@@ -195,15 +218,39 @@ function handleKeydown(e: KeyboardEvent) {
       @keyup.stop
     />
 
-    <!-- Warning for untypable characters -->
-    <Alert v-if="hasUntypableChars && !isPasting" variant="warning">
-      <AlertCircle class="size-4 shrink-0 mt-0.5" />
-      <AlertTitle>{{ t('paste.untypableWarning') }}</AlertTitle>
-      <AlertDescription>
-          {{ t('paste.untypableChars', { chars: textAnalysis?.untypableChars.slice(0, 5).map(c => c === '\n' ? '\\n' : c === '\r' ? '\\r' : c === '\t' ? '\\t' : c).join(', ') }) }}
-          <span v-if="textAnalysis && textAnalysis.untypableChars.length > 5">...</span>
-      </AlertDescription>
-    </Alert>
+      <!-- Target OS selection for Unicode input via keyboard sequences -->
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-muted-foreground shrink-0">{{ t('paste.remoteOs') }}</span>
+        <Select
+          :model-value="remoteOs"
+          :disabled="isPasting"
+          @update:model-value="value => remoteOs = value as PasteRemoteOs"
+        >
+          <SelectTrigger id="paste-remote-os" class="h-8 flex-1 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">{{ t('paste.remoteOsNone') }}</SelectItem>
+            <SelectItem value="windows">{{ t('paste.remoteOsWindows') }}</SelectItem>
+            <SelectItem value="macos">{{ t('paste.remoteOsMacos') }}</SelectItem>
+            <SelectItem value="linux">{{ t('paste.remoteOsLinux') }}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <p v-if="remoteOsHint" class="text-xs text-muted-foreground">
+        {{ remoteOsHint }}
+      </p>
+
+      <!-- Warning for untypable characters -->
+      <Alert v-if="hasUntypableChars && !isPasting" variant="warning">
+        <AlertCircle class="size-4 shrink-0 mt-0.5" />
+        <AlertTitle>{{ t('paste.untypableWarning') }}</AlertTitle>
+        <AlertDescription>
+            {{ t('paste.untypableChars', { chars: textAnalysis?.untypableChars.slice(0, 5).map(c => c === '\n' ? '\\n' : c === '\r' ? '\\r' : c === '\t' ? '\\t' : c).join(', ') }) }}
+            <span v-if="textAnalysis && textAnalysis.untypableChars.length > 5">...</span>
+            <span v-if="remoteOs === 'none'" class="block">{{ t('paste.untypableSelectOs') }}</span>
+        </AlertDescription>
+      </Alert>
 
     <!-- Progress indicator during paste -->
     <div v-if="isPasting" class="space-y-2">

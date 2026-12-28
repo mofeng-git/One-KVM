@@ -128,6 +128,7 @@ enum QueuedHidEvent {
     Keyboard(KeyboardEvent),
     Mouse(MouseEvent),
     Consumer(ConsumerEvent),
+    KeyboardBatch(Vec<KeyboardEvent>),
     Reset,
     Confirmed(
         Box<QueuedHidEvent>,
@@ -324,6 +325,22 @@ impl HidController {
             ));
         }
         self.enqueue_event(QueuedHidEvent::Consumer(event)).await
+    }
+
+
+    pub async fn send_keyboard_batch(&self, events: Vec<KeyboardEvent>) -> Result<()> {
+        if !self.backend_available.load(Ordering::Acquire) {
+            return Err(AppError::BadRequest(
+                "HID backend not available".to_string(),
+            ));
+        }
+        if events.is_empty() || events.len() > 64 {
+            return Err(AppError::BadRequest(
+                "Keyboard batch must contain 1 to 64 events".to_string(),
+            ));
+        }
+        self.enqueue_event(QueuedHidEvent::KeyboardBatch(events))
+            .await
     }
 
     /// MCP uses acknowledged events so timing starts after the hardware send.
@@ -822,6 +839,11 @@ async fn process_hid_event(
             QueuedHidEvent::Keyboard(event) => state.keyboard(event, now),
             QueuedHidEvent::Mouse(event) => state.mouse(event, now),
             QueuedHidEvent::Consumer(event) => state.consumer(event.usage, now),
+            QueuedHidEvent::KeyboardBatch(events) => {
+                for event in events {
+                    state.keyboard(event, now);
+                }
+            }
             QueuedHidEvent::Reset => state.reset(now),
             QueuedHidEvent::Confirmed(..) => unreachable!("nested confirmed HID event"),
         }
@@ -834,6 +856,9 @@ async fn process_hid_event(
                     QueuedHidEvent::Keyboard(ev) => backend.send_keyboard(ev).await,
                     QueuedHidEvent::Mouse(ev) => send_mouse_to_backend(backend.as_ref(), ev).await,
                     QueuedHidEvent::Consumer(ev) => backend.send_consumer(ev).await,
+                    QueuedHidEvent::KeyboardBatch(events) => {
+                        backend.send_keyboard_batch(&events).await
+                    }
                     QueuedHidEvent::Reset => backend.reset().await,
                     QueuedHidEvent::Confirmed(..) => unreachable!("nested confirmed HID event"),
                 }
