@@ -46,18 +46,7 @@ pub(crate) async fn apply_video_config(state: &AppState, new_config: &VideoConfi
         .as_deref()
         .ok_or_else(|| AppError::BadRequest("video_device is required".to_string()))?;
 
-    let format = new_config
-        .format
-        .as_ref()
-        .and_then(|f| {
-            serde_json::from_value::<crate::video::format::PixelFormat>(serde_json::Value::String(
-                f.clone(),
-            ))
-            .ok()
-        })
-        .unwrap_or(crate::video::format::PixelFormat::Mjpeg);
-
-    let resolution = crate::video::format::Resolution::new(new_config.width, new_config.height);
+    let (format, resolution) = new_config.capture_format();
 
     state
         .stream_manager

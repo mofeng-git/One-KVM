@@ -91,7 +91,7 @@ impl RuntimeBuilder {
         let events = Arc::new(EventBus::new());
         tracing::info!("Event bus initialized");
 
-        let (video_format, video_resolution) = parse_video_config(&config);
+        let (video_format, video_resolution) = config.video.capture_format();
         let streamer = build_streamer(&config, &events, video_format, video_resolution).await;
         let webrtc = build_webrtc(
             &config,
@@ -294,19 +294,6 @@ async fn normalize_msd_config(
     _config: &mut AppConfig,
 ) -> anyhow::Result<()> {
     Ok(())
-}
-
-fn parse_video_config(config: &AppConfig) -> (PixelFormat, Resolution) {
-    let format = config
-        .video
-        .format
-        .as_ref()
-        .and_then(|format| format.parse::<PixelFormat>().ok())
-        .unwrap_or(PixelFormat::Mjpeg);
-    (
-        format,
-        Resolution::new(config.video.width, config.video.height),
-    )
 }
 
 async fn build_streamer(

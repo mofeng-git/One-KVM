@@ -46,6 +46,8 @@ One-KVM 已上架飞牛 **应用市场**，在 NAS 上直接搜索安装即可�
 
 浏览器访问 `http://<设备 IP>:8080`（飞牛 NAS 安装后为 8420 端口）。首次访问将引导完成初始配置。
 
+如果采集卡比服务晚启动，One-KVM 会每 3 秒重试。已指定采集卡时会等待这张卡，并按配置的格式、分辨率和帧率恢复。使用多目标模式时，请为每台计算机绑定采集卡。
+
 ## 支持情况
 
 | 功能 | Windows（x64 / x86） | Linux AMD64 | Linux ARM64 | Linux ARMv7 | OpenWrt x64 | OpenWrt ARM64 | OpenWrt ARMv7 |

@@ -31,6 +31,18 @@ pub struct VideoConfig {
 }
 
 impl VideoConfig {
+    pub(crate) fn capture_format(
+        &self,
+    ) -> (crate::video::PixelFormat, crate::video::format::Resolution) {
+        use crate::video::format::{PixelFormat, Resolution};
+        let format = self
+            .format
+            .as_deref()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(PixelFormat::Mjpeg);
+        (format, Resolution::new(self.width, self.height))
+    }
+
     /// Managed computers need a specific capture device, including on older configs.
     pub(crate) fn explicit_device(&self) -> Option<&str> {
         self.device

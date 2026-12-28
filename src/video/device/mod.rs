@@ -33,6 +33,19 @@ pub fn same_device_path(device_path: &Path, requested: &str) -> bool {
     }
 }
 
+pub(super) fn select_capture_device(
+    devices: Vec<VideoDeviceInfo>,
+    requested: Option<&str>,
+    bound: bool,
+) -> crate::error::Result<VideoDeviceInfo> {
+    devices
+        .into_iter()
+        .find(|device| match requested {
+            Some(path) => same_device_path(&device.path, path),
+            None => !bound,
+        })
+        .ok_or_else(|| crate::error::AppError::VideoError("Video device not found".into()))
+}
 
 use crate::video::format::{PixelFormat, Resolution};
 
@@ -220,6 +233,26 @@ mod tests {
             resolutions: Vec::new(),
             description: format.to_string(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn late_capture_waits_for_the_bound_card_even_if_another_appears_first() {
+        let first = device(
+            VideoControlMode::Configurable,
+            VideoInputStatus::unavailable(),
+        );
+        let mut bound = first.clone();
+        bound.path = "/dev/video2".into();
+        for managed in [false, true] {
+            let path = Some("/dev/video2");
+            assert!(select_capture_device(vec![first.clone()], path, managed).is_err());
+            let selected =
+                select_capture_device(vec![first.clone(), bound.clone()], path, managed).unwrap();
+            assert_eq!(selected.path, bound.path);
+        }
+        assert!(select_capture_device(vec![first.clone()], None, true).is_err());
+        assert!(select_capture_device(vec![first], None, false).is_ok());
     }
 
     #[test]

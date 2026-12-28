@@ -46,6 +46,8 @@ Search for One-KVM in the **App Store** on your fnOS NAS and install it there.
 
 Open `http://<device-ip>:8080` in your browser. If you installed One-KVM from the fnOS App Store, use port `8420`. The first time you connect, One-KVM walks you through setup.
 
+If the capture card appears after startup, One-KVM retries every three seconds. When a card is selected, it waits for that card and uses the configured format, resolution and frame rate. In multi-target mode, assign a capture card to each computer.
+
 ## Platform support
 
 | Feature | Windows (x64 / x86) | Linux AMD64 | Linux ARM64 | Linux ARMv7 | OpenWrt x64 | OpenWrt ARM64 | OpenWrt ARMv7 |

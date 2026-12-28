@@ -99,8 +99,6 @@ pub struct VideoStreamManager {
     webrtc_streamer: Arc<dyn VideoOutput>,
     /// Event bus for notifications
     events: RwLock<Option<Arc<EventBus>>>,
-    /// Configuration store
-    config_store: RwLock<Option<ConfigStore>>,
     /// Codec constraints derived from services that are actually running.
     runtime_codec_constraints: RwLock<Option<StreamCodecConstraints>>,
     pub(crate) format_lock: Mutex<()>,
@@ -129,7 +127,6 @@ impl VideoStreamManager {
             streamer,
             webrtc_streamer,
             events: RwLock::new(None),
-            config_store: RwLock::new(None),
             runtime_codec_constraints: RwLock::new(None),
             format_lock: Mutex::new(()),
             switching: AtomicBool::new(false),
@@ -152,41 +149,34 @@ impl VideoStreamManager {
         }
     }
 
-    /// Retry auto-detection when One-KVM started before the capture card was
-    /// enumerated. Called periodically by the runtime supervisor.
-    pub async fn retry_missing_video_device(self: &Arc<Self>) -> bool {
+    /// Retry only a missing device or a start that failed during recovery.
+    pub async fn retry_missing_video_device(self: &Arc<Self>, pending_start: &mut bool) -> bool {
         if self.is_switching() || self.is_config_changing() {
             return false;
         }
-        if self.streamer.current_device().await.is_some() {
+        let missing = self.streamer.needs_initialization().await;
+        if !missing && !*pending_start {
             return false;
         }
-        let state = self.streamer.state().await;
-        if state != StreamerState::Uninitialized && state != StreamerState::Busy {
-            return false;
-        }
-        #[cfg(target_os = "linux")]
-        if !has_video4linux_nodes() {
-            return false;
-        }
-        match self.streamer.list_devices().await {
-            Ok(devices) if devices.is_empty() => return false,
-            Ok(_) => {}
-            Err(error) => {
-                debug!("Late video device probe failed: {}", error);
+        if missing {
+            #[cfg(target_os = "linux")]
+            if !has_video4linux_nodes() {
                 return false;
             }
+            if let Err(error) = self.streamer.init_auto().await {
+                debug!("Waiting for configured capture device: {}", error);
+                return false;
+            }
+            info!("Capture device became available after startup");
         }
-
-        if let Err(error) = self.streamer.init_auto().await {
-            warn!("Failed to initialize late capture device: {}", error);
-            return false;
-        }
-        info!("Capture device became available after startup; initializing video");
-        if let Err(error) = self.start().await {
-            warn!("Failed to start video after late capture device detection: {}", error);
-        }
-        true
+        *pending_start = match self.start().await {
+            Ok(()) => false,
+            Err(error) => {
+                warn!("Failed to start video after device detection: {}", error);
+                true
+            }
+        };
+        missing
     }
 
     /// Check if mode switching is in progress
@@ -207,7 +197,7 @@ impl VideoStreamManager {
 
     /// Set configuration store
     pub async fn set_config_store(&self, config: ConfigStore) {
-        *self.config_store.write().await = Some(config);
+        *self.streamer.config_store.write().await = Some(config);
     }
 
     pub async fn set_runtime_codec_constraints(&self, constraints: StreamCodecConstraints) {
@@ -497,8 +487,11 @@ impl VideoStreamManager {
         }
 
         // 5. Update configuration store if available
-        if let Some(ref config_store) = *self.config_store.read().await {
-            if let Err(e) = config_store.update(|config| config.stream.mode = new_mode.clone()).await {
+        if let Some(ref config_store) = *self.streamer.config_store.read().await {
+            if let Err(e) = config_store
+                .update(|config| config.stream.mode = new_mode.clone())
+                .await
+            {
                 warn!("Failed to persist stream mode to config: {}", e);
             }
         }

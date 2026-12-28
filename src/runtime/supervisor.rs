@@ -34,9 +34,18 @@ fn spawn_video_device_watchdog(state: Arc<AppState>) -> JoinHandle<()> {
     let task = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(3));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut pending_start = false;
         loop {
             interval.tick().await;
-            if state.stream_manager.retry_missing_video_device().await {
+            let Ok(guard) = state.config_apply_locks.video.try_lock() else {
+                continue;
+            };
+            let recovered = state
+                .stream_manager
+                .retry_missing_video_device(&mut pending_start)
+                .await;
+            drop(guard);
+            if recovered {
                 state.publish_device_info().await;
             }
         }
