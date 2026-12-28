@@ -5,6 +5,7 @@
 //!   - 0x01: Keyboard event
 //!   - 0x02: Mouse event
 //!   - 0x03: Consumer control event (multimedia keys)
+//!   - 0x05: Keyboard batch (count followed by 3-byte keyboard events)
 //! - Remaining bytes: Event data
 //!
 //! Keyboard event (type 0x01):
@@ -107,18 +108,7 @@ fn parse_keyboard_message(data: &[u8]) -> Option<HidChannelEvent> {
             return None;
         }
     };
-    let modifiers_byte = data[2];
-
-    let modifiers = KeyboardModifiers {
-        left_ctrl: modifiers_byte & 0x01 != 0,
-        left_shift: modifiers_byte & 0x02 != 0,
-        left_alt: modifiers_byte & 0x04 != 0,
-        left_meta: modifiers_byte & 0x08 != 0,
-        right_ctrl: modifiers_byte & 0x10 != 0,
-        right_shift: modifiers_byte & 0x20 != 0,
-        right_alt: modifiers_byte & 0x40 != 0,
-        right_meta: modifiers_byte & 0x80 != 0,
-    };
+    let modifiers = parse_keyboard_modifiers(data[2]);
 
     Some(HidChannelEvent::Keyboard(KeyboardEvent {
         event_type,
@@ -203,7 +193,7 @@ fn parse_keyboard_batch_message(data: &[u8]) -> Option<HidChannelEvent> {
         return None;
     }
     let count = data[0] as usize;
-    if count == 0 || count > KEYBOARD_BATCH_MAX || data.len() < 1 + count * 3 {
+    if count == 0 || count > KEYBOARD_BATCH_MAX || data.len() != 1 + count * 3 {
         warn!("Keyboard batch message has invalid length");
         return None;
     }
@@ -251,6 +241,30 @@ pub fn encode_keyboard_event(event: &KeyboardEvent) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_batch_requires_exactly_the_declared_events() {
+        let bytes = [
+            MSG_KEYBOARD_BATCH,
+            2,
+            KB_EVENT_DOWN,
+            4,
+            2,
+            KB_EVENT_UP,
+            4,
+            0,
+        ];
+        let Some(HidChannelEvent::KeyboardBatch(events)) = parse_hid_message(&bytes) else {
+            panic!("valid keyboard batch rejected");
+        };
+        assert_eq!(events[0].modifiers.to_hid_byte(), 2);
+        assert_eq!(events[1].modifiers.to_hid_byte(), 0);
+        assert!(parse_hid_message(&bytes[..7]).is_none());
+        let mut extra = bytes;
+        extra[1] = 1;
+        assert!(parse_hid_message(&extra).is_none());
+        assert!(parse_hid_message(&[MSG_KEYBOARD_BATCH, 0]).is_none());
+    }
 
     #[test]
     fn test_parse_keyboard_down() {

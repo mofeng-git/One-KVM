@@ -108,7 +108,7 @@ async function typeChar(char: string, signal: AbortSignal): Promise<boolean> {
     }
     return !signal.aborted
   } catch (error) {
-    console.error('[Paste] Failed to type character:', char, error)
+    console.error('[Paste] Failed to send keyboard batch', error)
     return false
   }
 }
@@ -123,7 +123,6 @@ async function handlePaste() {
   isPasting.value = true
   progress.value = 0
   currentChar.value = 0
-  totalChars.value = textToType.length
 
   // Create abort controller for cancellation
   abortController.value = new AbortController()
@@ -132,6 +131,7 @@ async function handlePaste() {
   try {
     const chars = [...textToType] // Convert to array for proper iteration
     const totalLength = chars.length
+    totalChars.value = totalLength
     let charIndex = 0
     for (const char of chars) {
       if (signal.aborted) {
@@ -146,7 +146,7 @@ async function handlePaste() {
         continue
       }
 
-      await typeChar(char, signal)
+      if (!(await typeChar(char, signal))) return
 
       if (typingDelay.value > 0 && charIndex < totalLength) {
         await sleep(typingDelay.value)

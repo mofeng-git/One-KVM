@@ -35,14 +35,7 @@ struct HeldInputs {
 impl HeldInputs {
     fn observe(&mut self, event: &HidChannelEvent) {
         match event {
-            HidChannelEvent::Keyboard(e) => {
-                if e.event_type == KeyEventType::Down {
-                    self.keys.insert(e.key);
-                } else {
-                    self.keys.remove(&e.key);
-                }
-                self.modifiers = e.modifiers.to_hid_byte();
-            }
+            HidChannelEvent::Keyboard(e) => self.observe_key(e),
             HidChannelEvent::Mouse(e) => {
                 if let Some(button) = e.button {
                     match e.event_type {
@@ -54,22 +47,21 @@ impl HeldInputs {
             }
             HidChannelEvent::KeyboardBatch(events) => {
                 for event in events {
-                    if event.event_type == KeyEventType::Down {
-                        if event.key.is_modifier() {
-                            self.modifiers = event.modifiers.to_hid_byte();
-                        } else {
-                            self.keys.insert(event.key);
-                        }
-                    } else if event.key.is_modifier() {
-                        self.modifiers = event.modifiers.to_hid_byte();
-                    } else {
-                        self.keys.remove(&event.key);
-                    }
+                    self.observe_key(event);
                 }
             }
             _ => {}
         }
     }
+    fn observe_key(&mut self, event: &KeyboardEvent) {
+        if event.event_type == KeyEventType::Down {
+            self.keys.insert(event.key);
+        } else {
+            self.keys.remove(&event.key);
+        }
+        self.modifiers = event.modifiers.to_hid_byte();
+    }
+
     fn releases(&self) -> Vec<HidChannelEvent> {
         let mut keys = self.keys.clone();
         for (bit, key) in [

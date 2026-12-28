@@ -48,6 +48,16 @@ Open `http://<device-ip>:8080` in your browser. If you installed One-KVM from th
 
 If the capture card appears after startup, One-KVM retries every three seconds. When a card is selected, it waits for that card and uses the configured format, resolution and frame rate. In multi-target mode, assign a capture card to each computer.
 
+### Paste Unicode text
+
+In the paste dialog, select the operating system of the computer you control. Try a few characters in a blank text editor first. If the input method is unavailable, keystrokes may trigger application shortcuts.
+
+- On Windows, set the string value `EnableHexNumpad` to `1` under `HKEY_CURRENT_USER\Control Panel\Input Method`. Sign out, sign back in and switch to English input.
+- On macOS, select the Unicode Hex Input source.
+- On Linux, use an application or input method that supports Ctrl+Shift+U.
+
+Windows and macOS hex input supports the Basic Multilingual Plane only. The dialog lists unsupported characters and skips them when sending.
+
 ## Platform support
 
 | Feature | Windows (x64 / x86) | Linux AMD64 | Linux ARM64 | Linux ARMv7 | OpenWrt x64 | OpenWrt ARM64 | OpenWrt ARMv7 |

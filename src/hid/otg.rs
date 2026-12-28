@@ -416,7 +416,7 @@ impl OtgBackend {
         missing
     }
 
-    fn send_keyboard_event(&self, event: &KeyboardEvent) -> Result<()> {
+    fn send_keyboard_event(&self, event: &KeyboardEvent, reliable: bool) -> Result<()> {
         let usb_key = event.key.to_hid_usage();
 
         if event.key.is_modifier() {
@@ -432,7 +432,7 @@ impl OtgBackend {
             let report = state.clone();
             drop(state);
 
-            self.send_keyboard_report(&report)
+            self.send_keyboard_report_impl(&report, reliable)
         } else {
             let mut state = self.keyboard_state.lock();
 
@@ -450,12 +450,8 @@ impl OtgBackend {
             let report = state.clone();
             drop(state);
 
-            self.send_keyboard_report(&report)
+            self.send_keyboard_report_impl(&report, reliable)
         }
-    }
-
-    fn send_keyboard_report(&self, report: &KeyboardReport) -> Result<()> {
-        self.send_keyboard_report_impl(report, false)
     }
 
     fn send_keyboard_report_impl(&self, report: &KeyboardReport, reliable: bool) -> Result<()> {
@@ -472,7 +468,7 @@ impl OtgBackend {
                 match self.write_with_timeout(file, &data) {
                     Ok(false) => Err(std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
-                        "Keyboard release timed out",
+                        "Keyboard report timed out",
                     )),
                     result => result,
                 }
@@ -1013,14 +1009,14 @@ impl HidBackend for OtgBackend {
     }
 
     async fn send_keyboard(&self, event: KeyboardEvent) -> Result<()> {
-        self.send_keyboard_event(&event)
+        self.send_keyboard_event(&event, false)
     }
 
     async fn send_keyboard_batch(&self, events: &[KeyboardEvent]) -> Result<()> {
-        // Windows Alt+hex input needs paced HID reports. Pacing also keeps
-        // Ctrl+Alt+letter from being treated as an application accelerator.
+        // process_hid_event runs the entire batch in spawn_blocking. Keep
+        // reports ordered and leave time for the host to poll the endpoint.
         for (index, event) in events.iter().enumerate() {
-            self.send_keyboard_event(event)?;
+            self.send_keyboard_event(event, true)?;
             if index + 1 < events.len() {
                 let delay_ms = match event.event_type {
                     KeyEventType::Down => 8,

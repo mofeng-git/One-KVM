@@ -334,7 +334,7 @@ impl HidController {
                 "HID backend not available".to_string(),
             ));
         }
-        if events.is_empty() || events.len() > 64 {
+        if events.is_empty() || events.len() > datachannel::KEYBOARD_BATCH_MAX {
             return Err(AppError::BadRequest(
                 "Keyboard batch must contain 1 to 64 events".to_string(),
             ));
@@ -857,7 +857,14 @@ async fn process_hid_event(
                     QueuedHidEvent::Mouse(ev) => send_mouse_to_backend(backend.as_ref(), ev).await,
                     QueuedHidEvent::Consumer(ev) => backend.send_consumer(ev).await,
                     QueuedHidEvent::KeyboardBatch(events) => {
-                        backend.send_keyboard_batch(&events).await
+                        let result = backend.send_keyboard_batch(&events).await;
+                        if result.is_err() {
+                            // A partial sequence may have pressed Alt or Ctrl.
+                            if let Err(error) = backend.reset().await {
+                                warn!("Failed to release HID after interrupted batch: {}", error);
+                            }
+                        }
+                        result
                     }
                     QueuedHidEvent::Reset => backend.reset().await,
                     QueuedHidEvent::Confirmed(..) => unreachable!("nested confirmed HID event"),

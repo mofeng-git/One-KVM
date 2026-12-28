@@ -135,7 +135,6 @@ export interface HidKeyStroke {
 const MOD_CTRL = 0x01
 const MOD_SHIFT = 0x02
 const MOD_ALT = 0x04
-const MOD_CTRL_ALT = MOD_CTRL | MOD_ALT
 
 const hexKeys: Record<string, CanonicalKey> = {
   '0': keys.Digit0,
@@ -169,10 +168,10 @@ const numpadKeys: Record<string, CanonicalKey> = {
   '9': keys.Numpad9,
 }
 
-function tap(key: CanonicalKey, modifier: number): HidKeyStroke[] {
+function tap(key: CanonicalKey, modifier: number, heldAfter = modifier): HidKeyStroke[] {
   return [
     { type: 'down', key, modifier },
-    { type: 'up', key, modifier },
+    { type: 'up', key, modifier: heldAfter },
   ]
 }
 
@@ -200,14 +199,12 @@ function buildUnicodeSequence(
       ...tap(keys.NumpadAdd, MOD_ALT),
     ]
     for (const digit of hex) {
-      // Windows Alt+hex inputs digits 0-9 on the numpad, but letters A-F on
-      // the main keyboard (the numpad has no letter keys). Adding Ctrl while
-      // pressing A-F keeps Windows applications from treating Alt+letter as
-      // a menu accelerator (which would trigger shortcuts / Time-Date).
+      // Hold only Alt through the entire sequence. Ctrl causes Windows
+      // to skip hex letters, producing a different character.
       const isDigit = /^\d$/.test(digit)
       const key = isDigit ? numpadKeys[digit] : hexKeys[digit]
       if (!key) return null
-      strokes.push(...tap(key, isDigit ? MOD_ALT : MOD_CTRL_ALT))
+      strokes.push(...tap(key, MOD_ALT))
     }
     strokes.push({ type: 'up', key: keys.AltLeft, modifier: 0 })
     return strokes
@@ -254,7 +251,7 @@ export function buildKeySequence(
   const mapping = charToKey(char)
   if (mapping) {
     const modifier = mapping.shift ? MOD_SHIFT : 0
-    return tap(mapping.key, modifier)
+    return tap(mapping.key, modifier, 0)
   }
   if (remoteOs === 'none') return null
   return buildUnicodeSequence(char, remoteOs)
@@ -295,7 +292,7 @@ export function analyzeText(text: string, remoteOs: PasteRemoteOs = 'none'): {
   }
 
   return {
-    total: text.length,
+    total: typable + untypable,
     typable,
     untypable,
     untypableChars,
