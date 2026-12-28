@@ -409,6 +409,8 @@ impl OtgService {
             }
         }
 
+        crate::clipboard::service().pause_bridge();
+
         let network_runtime = { self.network_bridge.lock().await.as_ref().cloned() };
         if let Some(runtime) = network_runtime {
             debug!("Restoring network before OTG gadget reconcile");
@@ -491,6 +493,13 @@ impl OtgService {
         } else {
             None
         };
+
+        // CDC ACM virtual serial port for the OneClip clipboard agent.
+        if let Err(e) = manager.add_acm() {
+            let error = format!("Failed to add ACM function: {e}");
+            self.state.write().await.error = Some(error.clone());
+            return Err(AppError::Internal(error));
+        }
 
         if let Some(hid_functions) = desired.hid_functions.clone() {
             let mut paths = HidDevicePaths {
@@ -656,12 +665,15 @@ impl OtgService {
             state.error = None;
         }
 
+        crate::clipboard::service().resume_bridge();
         info!("OTG gadget reconciled successfully");
         Ok(())
     }
 
     pub async fn shutdown(&self) -> Result<()> {
         info!("Shutting down OTG service");
+
+        crate::clipboard::service().pause_bridge();
 
         {
             let mut desired = self.desired.write().await;

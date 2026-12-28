@@ -1,0 +1,11 @@
+[package]
+name = "oneclip-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "ACMP framing and protobuf wire protocol shared by OneClip and One-KVM"
+license = "AGPL-3.0-only"
+
+[dependencies]
+prost = "0.14"
+crc32c = "0.6"
+thiserror = "2"

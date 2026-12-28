@@ -105,6 +105,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             get(handlers::hid_ch9329_descriptor),
         )
         .route("/hid/reset", post(handlers::hid_reset))
+        // OneClip serial clipboard bridge
+        .route("/clipboard/status", get(handlers::clipboard_status))
+        .route("/clipboard/latest", get(handlers::clipboard_latest))
+        .route("/clipboard/send", post(handlers::clipboard_send))
         // WebSocket HID endpoint (for MJPEG mode)
         .route("/ws/hid", any(ws_hid_handler))
         // H.264 直连(WebCodecs)—— 不经过 WebRTC/ICE
