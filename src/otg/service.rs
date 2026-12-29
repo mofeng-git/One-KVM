@@ -72,6 +72,7 @@ pub(crate) struct OtgDesiredState {
     pub descriptor: GadgetDescriptor,
     pub hid_functions: Option<OtgHidFunctions>,
     pub keyboard_leds: bool,
+    pub gamepad_enabled: bool,
     pub msd_enabled: bool,
     pub msd_lun_capacity: u8,
     pub msd_inquiry_strings: MsdInquiryStrings,
@@ -86,6 +87,7 @@ impl Default for OtgDesiredState {
             descriptor: GadgetDescriptor::default(),
             hid_functions: None,
             keyboard_leds: false,
+            gamepad_enabled: false,
             msd_enabled: false,
             msd_lun_capacity: 1,
             msd_inquiry_strings: MsdInquiryStrings::default(),
@@ -113,6 +115,7 @@ impl OtgDesiredState {
         };
 
         hid.validate_otg_functions()?;
+        let gamepad_enabled = hid_functions.is_some() && hid.otg_gamepad;
         let needs_udc = hid_functions.is_some() || msd.enabled || network.enabled || uac.enabled;
         let udc = if needs_udc {
             hid.otg_udc
@@ -134,6 +137,7 @@ impl OtgDesiredState {
             descriptor: GadgetDescriptor::from(&hid.otg_descriptor),
             hid_functions,
             keyboard_leds: hid.effective_otg_keyboard_leds(),
+            gamepad_enabled,
             msd_enabled: msd.enabled,
             msd_lun_capacity: 1,
             msd_inquiry_strings: MsdInquiryStrings::from(msd),
@@ -171,6 +175,7 @@ struct OtgServiceState {
     pub hid_paths: Option<HidDevicePaths>,
     pub hid_functions: Option<OtgHidFunctions>,
     pub keyboard_leds_enabled: bool,
+    pub gamepad_enabled: bool,
     pub descriptor: Option<GadgetDescriptor>,
     pub error: Option<String>,
 }
@@ -190,6 +195,7 @@ impl Default for OtgServiceState {
             hid_paths: None,
             hid_functions: None,
             keyboard_leds_enabled: false,
+            gamepad_enabled: false,
             descriptor: None,
             error: None,
         }
@@ -404,6 +410,7 @@ impl OtgService {
                 && state.configured_udc == desired.udc
                 && state.hid_functions == desired.hid_functions
                 && state.keyboard_leds_enabled == desired.keyboard_leds
+                && state.gamepad_enabled == desired.gamepad_enabled
                 && state.descriptor.as_ref() == Some(&desired.descriptor)
             {
                 debug!("OTG gadget already matches desired state");
@@ -446,6 +453,7 @@ impl OtgService {
             state.hid_paths = None;
             state.hid_functions = None;
             state.keyboard_leds_enabled = false;
+            state.gamepad_enabled = false;
             state.descriptor = None;
             state.error = None;
         }
@@ -536,9 +544,10 @@ impl OtgService {
 
             // Kernel f_hid supports at most 4 HID function instances. Combine
             // consumer control and gamepad into one interface (report IDs 1/2)
-            // when consumer is enabled; otherwise expose gamepad alone.
-            if hid_functions.consumer {
-                match manager.add_consumer_gamepad() {
+            // only when both are enabled; otherwise avoid spending an extra
+            // endpoint on an optional function.
+            match (hid_functions.consumer, desired.gamepad_enabled) {
+                (true, true) => match manager.add_consumer_gamepad() {
                     Ok(path) => {
                         paths.consumer = Some(path.clone());
                         paths.gamepad = Some(path);
@@ -548,16 +557,24 @@ impl OtgService {
                         self.state.write().await.error = Some(error.clone());
                         return Err(AppError::Internal(error));
                     }
-                }
-            } else {
-                match manager.add_gamepad() {
+                },
+                (true, false) => match manager.add_consumer_control() {
+                    Ok(path) => paths.consumer = Some(path),
+                    Err(e) => {
+                        let error = format!("Failed to add consumer HID function: {}", e);
+                        self.state.write().await.error = Some(error.clone());
+                        return Err(AppError::Internal(error));
+                    }
+                },
+                (false, true) => match manager.add_gamepad() {
                     Ok(gamepad) => paths.gamepad = Some(gamepad),
                     Err(e) => {
                         let error = format!("Failed to add gamepad HID function: {}", e);
                         self.state.write().await.error = Some(error.clone());
                         return Err(AppError::Internal(error));
                     }
-                }
+                },
+                (false, false) => {}
             }
 
             hid_paths = Some(paths);
@@ -669,6 +686,7 @@ impl OtgService {
             state.hid_paths = hid_paths;
             state.hid_functions = desired.hid_functions;
             state.keyboard_leds_enabled = desired.keyboard_leds;
+            state.gamepad_enabled = desired.gamepad_enabled;
             state.descriptor = Some(desired.descriptor);
             state.error = None;
         }

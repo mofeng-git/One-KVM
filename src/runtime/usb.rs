@@ -314,6 +314,7 @@ fn hid_otg_config_changed(old: &HidConfig, new: &HidConfig) -> bool {
         || old.otg_descriptor != new.otg_descriptor
         || old.constrained_otg_functions() != new.constrained_otg_functions()
         || old.effective_otg_keyboard_leds() != new.effective_otg_keyboard_leds()
+        || old.otg_gamepad != new.otg_gamepad
 }
 
 #[cfg(test)]

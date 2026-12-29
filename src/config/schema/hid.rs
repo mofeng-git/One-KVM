@@ -290,6 +290,9 @@ pub struct HidConfig {
     pub otg_functions: OtgHidFunctions,
     #[serde(default)]
     pub otg_keyboard_leds: bool,
+    /// Add a gamepad HID function (or combine it with consumer control).
+    #[serde(default)]
+    pub otg_gamepad: bool,
     pub ch9329_port: String,
     pub ch9329_baudrate: u32,
     #[serde(default)]
@@ -313,6 +316,7 @@ impl Default for HidConfig {
             otg_profile: OtgHidProfile::default(),
             otg_functions: OtgHidFunctions::default(),
             otg_keyboard_leds: false,
+            otg_gamepad: false,
             ch9329_port: "/dev/ttyUSB0".to_string(),
             ch9329_baudrate: 9600,
             ch9329_hybrid_mouse: false,

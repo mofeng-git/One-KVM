@@ -8,7 +8,7 @@ const DEFAULT_FEATURE_VISIBILITY: FeatureVisibility = {
   power: true,
   webTerminal: true,
   pasteText: true,
-  gamepad: true,
+  gamepad: false,
 }
 
 const featureVisibility = useLocalStorage<FeatureVisibility>(

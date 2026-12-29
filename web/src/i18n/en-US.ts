@@ -1082,6 +1082,7 @@ export default {
     otgFunctionMouseRelative: 'Relative Positioning Mouse',
     otgFunctionMouseAbsolute: 'Absolute Positioning Mouse',
     otgFunctionConsumer: 'Consumer Control Keyboard',
+    otgFunctionGamepad: 'Web gamepad',
     otgFunctionMsd: 'Mass Storage (MSD)',
     otgProfileWarning: 'Saving reconnects the USB device; unsupported combinations show an error and restore the previous configuration',
     otgFunctionMinWarning: 'Enable at least one HID function before saving',
