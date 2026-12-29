@@ -540,7 +540,5 @@
   flex: none;
   justify-self: start;
 }
-.settings-page .settings-environment{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.settings-page .settings-environment{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
 .settings-page .settings-environment>[data-slot=card]{margin-top:0;min-width:0}
-.settings-page .settings-environment>.settings-wide{grid-column:1/-1}
-@media(max-width:1199px){.settings-page .settings-environment{grid-template-columns:1fr}}
