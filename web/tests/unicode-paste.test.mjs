@@ -55,3 +55,13 @@ test('Windows enters U+4E2D with Alt held across keypad plus, 4, E, 2 and D', ()
     1, 0xe2, 0,
   ])
 })
+
+test('paste counts skipped occurrences but lists each character only once', () => {
+  assert.deepEqual(structuredClone(analyzeText('A中😀中', 'none')), {
+    total: 4,
+    typable: 1,
+    untypable: 3,
+    untypableChars: ['中', '😀'],
+  })
+  assert.equal(analyzeText('中文😀', 'none').typable, 0)
+})

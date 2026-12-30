@@ -4,9 +4,13 @@ import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Progress } from '@/components/ui/progress'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { useMediaQuery } from '@vueuse/core'
+import { Kbd } from '@/components/ui/kbd'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Alert } from '@/components/ui/alert'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
-import { CornerDownLeft, Square, AlertCircle } from 'lucide-vue-next'
+import { CornerDownLeft, Square, AlertCircle, CircleHelp } from 'lucide-vue-next'
 import {
   analyzeText,
   buildKeySequence,
@@ -48,14 +52,18 @@ watch(remoteOs, (value) => {
   }
 })
 
-const textAnalysis = computed(() => {
-  if (!text.value) return null
-  return analyzeText(text.value, remoteOs.value)
+const prefersPopover = useMediaQuery('(any-pointer: coarse), (hover: none)')
+const textAnalysis = computed(() => analyzeText(text.value, remoteOs.value))
+const canSend = computed(() => !isPasting.value && !!text.value.trim() && textAnalysis.value.typable > 0)
+const showAll = ref(false)
+const previewLimit = 5
+const skippedChars = computed(() => {
+  const chars = textAnalysis.value.untypableChars
+  const visible = showAll.value ? chars : chars.slice(0, previewLimit)
+  return visible.map(c => JSON.stringify(c).slice(1, -1)).join(t('paste.separator'))
 })
 
-const hasUntypableChars = computed(() => {
-  return textAnalysis.value && textAnalysis.value.untypable > 0
-})
+watch([text, remoteOs], () => { showAll.value = false })
 
 const remoteOsHint = computed(() => {
   switch (remoteOs.value) {
@@ -66,7 +74,7 @@ const remoteOsHint = computed(() => {
     case 'linux':
       return t('paste.remoteOsHintLinux')
     default:
-      return ''
+      return t('paste.remoteOsHintNone')
   }
 })
 
@@ -117,8 +125,8 @@ async function typeChar(char: string, signal: AbortSignal): Promise<boolean> {
  * Main paste function - types all characters sequentially
  */
 async function handlePaste() {
+  if (!canSend.value) return
   const textToType = text.value
-  if (!textToType.trim()) return
 
   isPasting.value = true
   progress.value = 0
@@ -203,7 +211,7 @@ function handleKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="p-4 space-y-4">
+  <div class="p-4 space-y-3">
     <h3 class="text-sm font-medium">{{ t('paste.title') }}</h3>
 
     <Textarea
@@ -212,45 +220,64 @@ function handleKeydown(e: KeyboardEvent) {
       v-model="text"
       :aria-label="t('paste.title')"
       :placeholder="t('paste.placeholder')"
-      class="min-h-[120px] resize-none text-sm"
+      class="min-h-[120px] resize-none text-sm focus-visible:border-ring/70 focus-visible:ring-2 focus-visible:ring-ring/15"
       :disabled="isPasting"
       @keydown="handleKeydown"
       @keyup.stop
     />
 
-      <!-- Target OS selection for Unicode input via keyboard sequences -->
-      <div class="flex items-center gap-2">
-        <span class="text-xs text-muted-foreground shrink-0">{{ t('paste.remoteOs') }}</span>
-        <Select
-          :model-value="remoteOs"
-          :disabled="isPasting"
-          @update:model-value="value => remoteOs = value as PasteRemoteOs"
+    <div class="flex items-center gap-2">
+      <label for="paste-remote-os" class="text-xs text-muted-foreground shrink-0">{{ t('paste.remoteOs') }}</label>
+      <Select
+        :model-value="remoteOs"
+        :disabled="isPasting"
+        @update:model-value="value => remoteOs = value as PasteRemoteOs"
+      >
+        <SelectTrigger id="paste-remote-os" size="sm" class="min-w-0 flex-1 text-xs [&>span]:truncate focus-visible:border-ring/70 focus-visible:ring-2 focus-visible:ring-ring/15">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none">{{ t('paste.remoteOsNone') }}</SelectItem>
+          <SelectItem value="windows">{{ t('paste.remoteOsWindows') }}</SelectItem>
+          <SelectItem value="macos">{{ t('paste.remoteOsMacos') }}</SelectItem>
+          <SelectItem value="linux">{{ t('paste.remoteOsLinux') }}</SelectItem>
+        </SelectContent>
+      </Select>
+      <component :is="prefersPopover ? Popover : HoverCard">
+        <component :is="prefersPopover ? PopoverTrigger : HoverCardTrigger" as-child>
+          <Button variant="ghost" size="icon" class="size-8 text-muted-foreground" :aria-label="t('paste.help')">
+            <CircleHelp class="size-4" />
+          </Button>
+        </component>
+        <component
+          :is="prefersPopover ? PopoverContent : HoverCardContent"
+          align="end"
+          side="top"
+          class="w-72 max-w-[90vw] p-3 text-xs leading-5"
         >
-          <SelectTrigger id="paste-remote-os" class="h-8 flex-1 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">{{ t('paste.remoteOsNone') }}</SelectItem>
-            <SelectItem value="windows">{{ t('paste.remoteOsWindows') }}</SelectItem>
-            <SelectItem value="macos">{{ t('paste.remoteOsMacos') }}</SelectItem>
-            <SelectItem value="linux">{{ t('paste.remoteOsLinux') }}</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-      <p v-if="remoteOsHint" class="text-xs text-muted-foreground">
-        {{ remoteOsHint }}
-      </p>
+          <p class="mb-1 font-medium">{{ t('paste.help') }}</p>
+          <p class="whitespace-pre-line text-muted-foreground">{{ remoteOsHint }}</p>
+        </component>
+      </component>
+    </div>
 
-      <!-- Warning for untypable characters -->
-      <Alert v-if="hasUntypableChars && !isPasting" variant="warning">
-        <AlertCircle class="size-4 shrink-0 mt-0.5" />
-        <AlertTitle>{{ t('paste.untypableWarning') }}</AlertTitle>
-        <AlertDescription>
-            {{ t('paste.untypableChars', { chars: textAnalysis?.untypableChars.slice(0, 5).map(c => c === '\n' ? '\\n' : c === '\r' ? '\\r' : c === '\t' ? '\\t' : c).join(', ') }) }}
-            <span v-if="textAnalysis && textAnalysis.untypableChars.length > 5">...</span>
-            <span v-if="remoteOs === 'none'" class="block">{{ t('paste.untypableSelectOs') }}</span>
-        </AlertDescription>
-      </Alert>
+    <Alert v-if="textAnalysis.untypable && !isPasting" variant="warning" class="border-warning/15 p-3 text-xs leading-5">
+      <AlertCircle />
+      <div class="min-w-0">
+        <p class="max-h-24 overflow-auto wrap-anywhere">
+          {{ textAnalysis.typable ? t('paste.skipping', textAnalysis.untypable) : t('paste.noneTypable') }}
+          <bdi v-if="textAnalysis.typable || showAll">{{ skippedChars }}</bdi>
+          <button
+            v-if="textAnalysis.untypableChars.length > previewLimit || !textAnalysis.typable"
+            type="button"
+            class="ms-2 underline underline-offset-2"
+            :aria-expanded="showAll"
+            @click="showAll = !showAll"
+          >{{ t(showAll ? 'paste.collapse' : 'paste.showAll') }}</button>
+        </p>
+        <p v-if="remoteOs === 'none'">{{ t('paste.untypableSelectOs') }}</p>
+      </div>
+    </Alert>
 
     <!-- Progress indicator during paste -->
     <div v-if="isPasting" class="space-y-2">
@@ -261,9 +288,9 @@ function handleKeydown(e: KeyboardEvent) {
       <Progress :model-value="progress" class="h-2" />
     </div>
 
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between gap-2 flex-wrap">
       <p v-if="!isPasting" class="text-xs text-muted-foreground">
-        {{ t('paste.hint') }}
+        <Kbd>Ctrl+Enter</Kbd> {{ t('paste.confirm') }}
       </p>
       <p v-else class="text-xs text-muted-foreground">
         {{ t('paste.escToCancel') }}
@@ -278,7 +305,7 @@ function handleKeydown(e: KeyboardEvent) {
         </Button>
         <Button
           size="sm"
-          :disabled="!text.trim() || isPasting"
+          :disabled="!canSend"
           @click="handlePaste"
         >
           <CornerDownLeft class="size-4 mr-1.5" />
