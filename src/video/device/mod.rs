@@ -176,7 +176,7 @@ pub fn resolve_video_input_config(
                 resolved = ResolvedVideoInputConfig {
                     format,
                     resolution: Resolution::new(*width, *height),
-                    fps: fps.round().clamp(1.0, 120.0) as u32,
+                    fps: crate::config::round_video_fps(*fps),
                 };
             }
         }

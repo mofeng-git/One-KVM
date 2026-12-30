@@ -18,6 +18,7 @@ use super::device::{
 };
 use super::format::{PixelFormat, Resolution};
 use super::frame::{FrameBuffer, FrameBufferPool, VideoFrame};
+use crate::config::round_video_fps;
 use crate::error::{AppError, Result};
 use crate::events::{EventBus, StreamKind, SystemEvent};
 use crate::stream::MjpegStreamHandler;
@@ -1047,10 +1048,7 @@ impl Streamer {
 
             let resolution = stream.resolution();
             let pixel_format = stream.format();
-            let source_fps = stream
-                .source_fps()
-                .map(|fps| fps.round().clamp(1.0, 120.0) as u32)
-                .unwrap_or(config.fps);
+            let source_fps = stream.source_fps().map_or(config.fps, round_video_fps);
             let stride = stream.stride();
 
             if control_mode == VideoControlMode::SourceFollowing {

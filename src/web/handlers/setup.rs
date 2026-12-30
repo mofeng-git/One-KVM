@@ -128,6 +128,8 @@ pub async fn setup_init(
         }
     }
 
+    crate::config::validate_video_fps(req.video_fps)?;
+
     let old_config = state.config.get();
     // Validate the selected HID configuration before creating the one-time account.
     let hid_config = req.hid_config(&old_config.hid)?;

@@ -18,6 +18,22 @@ impl Default for AuthConfig {
     }
 }
 
+pub(crate) const MIN_VIDEO_FPS: u32 = 1;
+pub(crate) const MAX_VIDEO_FPS: u32 = 240;
+
+pub(crate) fn round_video_fps(fps: f64) -> u32 {
+    (fps.round() as u32).clamp(MIN_VIDEO_FPS, MAX_VIDEO_FPS)
+}
+
+pub(crate) fn validate_video_fps(fps: Option<u32>) -> crate::error::Result<()> {
+    if fps.is_some_and(|fps| !(MIN_VIDEO_FPS..=MAX_VIDEO_FPS).contains(&fps)) {
+        return Err(crate::error::AppError::BadRequest(format!(
+            "Invalid fps: must be {MIN_VIDEO_FPS}-{MAX_VIDEO_FPS}"
+        )));
+    }
+    Ok(())
+}
+
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -26,6 +42,7 @@ pub struct VideoConfig {
     pub format: Option<String>,
     pub width: u32,
     pub height: u32,
+    /// Requested frame rate for configurable inputs (1–240 FPS, default 30).
     pub fps: u32,
     pub quality: u32,
 }

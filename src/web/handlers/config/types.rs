@@ -77,11 +77,7 @@ impl VideoConfigUpdate {
                 ));
             }
         }
-        if let Some(fps) = self.fps {
-            if !(1..=120).contains(&fps) {
-                return Err(AppError::BadRequest("Invalid fps: must be 1-120".into()));
-            }
-        }
+        validate_video_fps(self.fps)?;
         if let Some(quality) = self.quality {
             if !(1..=100).contains(&quality) {
                 return Err(AppError::BadRequest(
@@ -116,7 +112,25 @@ impl VideoConfigUpdate {
 
 #[cfg(test)]
 mod video_config_update_tests {
-    use super::VideoConfigUpdate;
+    use super::{AppError, VideoConfigUpdate};
+
+    #[test]
+    fn video_fps_bounds() {
+        let validate = |fps: u32| {
+            serde_json::from_value::<VideoConfigUpdate>(serde_json::json!({ "fps": fps }))
+                .unwrap()
+                .validate()
+        };
+        for fps in [1, 120, 240] {
+            validate(fps).unwrap();
+        }
+        for fps in [0, 241] {
+            assert!(matches!(
+                validate(fps),
+                Err(AppError::BadRequest(message)) if message == "Invalid fps: must be 1-240"
+            ));
+        }
+    }
 
     #[test]
     fn source_following_parameters_are_silently_discarded() {
@@ -125,7 +139,7 @@ mod video_config_update_tests {
             format: Some("MJPEG".to_string()),
             width: Some(7680),
             height: Some(4320),
-            fps: Some(120),
+            fps: Some(241),
             quality: Some(90),
         };
         update.ignore_source_following_parameters();
