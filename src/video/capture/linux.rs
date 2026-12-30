@@ -77,6 +77,7 @@ pub struct CaptureStream {
     mappings: Vec<Vec<PlaneMapping>>,
     subdev_fd: Option<File>,
     bridge_kind: Option<CsiBridgeKind>,
+    full_range: bool,
     native_hdmirx_state: Option<NativeHdmirxState>,
     native_hdmirx_next_state_check: Option<Instant>,
     #[cfg(feature = "rkmpp")]
@@ -357,6 +358,12 @@ impl CaptureStream {
             .minimum_bytes()
         });
 
+        // RK628 outputs full-range YUV on rkcif (V4L2 reports DEFAULT quantization).
+        let full_range = match std::env::var("ONE_KVM_CAPTURE_FULL_RANGE").ok().as_deref() {
+            Some("1") | Some("true") | Some("yes") => true,
+            Some("0") | Some("false") | Some("no") => false,
+            _ => bridge.kind == Some(CsiBridgeKind::Rk628),
+        };
         let mut stream = Self {
             fd,
             queue,
@@ -368,6 +375,7 @@ impl CaptureStream {
             mappings,
             subdev_fd: subdev_fd_opt,
             bridge_kind: bridge.kind,
+            full_range,
             native_hdmirx_state,
             native_hdmirx_next_state_check,
             #[cfg(feature = "rkmpp")]
@@ -435,6 +443,8 @@ impl CaptureStream {
             return None;
         }
         let raw = ioctl::g_fmt::<v4l2r::bindings::v4l2_format>(&self.fd, self.queue).ok()?;
+        let full_range_quantization =
+            u32::from(v4l2r::bindings::v4l2_quantization_V4L2_QUANTIZATION_FULL_RANGE);
         // The queue determines which member of fmt is initialized by G_FMT.
         unsafe {
             match self.queue {
@@ -443,7 +453,7 @@ impl CaptureStream {
                     Some(DmaV4l2Color {
                         colorspace: pix.colorspace,
                         ycbcr_encoding: pix.__bindgen_anon_1.ycbcr_enc,
-                        quantization: pix.quantization,
+                        quantization: if self.full_range { full_range_quantization } else { pix.quantization },
                         transfer: pix.xfer_func,
                     })
                 }
@@ -452,7 +462,7 @@ impl CaptureStream {
                     Some(DmaV4l2Color {
                         colorspace: pix.colorspace,
                         ycbcr_encoding: u32::from(pix.__bindgen_anon_1.ycbcr_enc),
-                        quantization: u32::from(pix.quantization),
+                        quantization: if self.full_range { full_range_quantization } else { u32::from(pix.quantization) },
                         transfer: u32::from(pix.xfer_func),
                     })
                 }
@@ -652,8 +662,11 @@ impl CaptureStream {
         // A fresh export object forces a fresh device mapping of this completed
         // frame. Reuse the actual capture allocation, not a stale attachment.
         // Reuse the MPP imports from export_dmabufs() by default. Set
-        // ONE_KVM_DMABUF_REUSE=0 to refresh attachments on older BSPs.
-        let fresh_fd = if !native_hdmi && !reuse_uvc_dma_imports() {
+        // ONE_KVM_DMABUF_REUSE=0 to refresh attachments on older UVC BSPs.
+        // CSI bridges (RK628/rkcif) expose coherent GEM buffers imported once
+        // at encoder startup; re-exporting per frame can corrupt macroblock
+        // rows on 2K/4K streams.
+        let fresh_fd = if !native_hdmi && self.bridge_kind.is_none() && !reuse_uvc_dma_imports() {
             Some(
                 ioctl::expbuf(
                     &self.fd,

@@ -1,9 +1,11 @@
 import { ref } from 'vue'
 import {
   type HidKeyboardEvent,
+  type HidKeyboardBatchStroke,
   type HidMouseEvent,
   type HidConsumerEvent,
   encodeKeyboardEvent,
+  encodeKeyboardBatch,
   encodeMouseEvent,
   encodeConsumerEvent,
   encodeGamepadReport,
@@ -166,6 +168,21 @@ function sendKeyboard(event: HidKeyboardEvent): Promise<void> {
   })
 }
 
+function sendKeyboardBatch(strokes: HidKeyboardBatchStroke[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
+      reject(new Error('WebSocket not connected'))
+      return
+    }
+    try {
+      wsInstance.send(encodeKeyboardBatch(strokes))
+      resolve()
+    } catch (err) {
+      reject(err)
+    }
+  })
+}
+
 function _sendMouseInternal(event: HidMouseEvent): Promise<void> {
   return new Promise((resolve, reject) => {
     if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
@@ -227,6 +244,7 @@ export function useHidWebSocket() {
     connect,
     disconnect,
     sendKeyboard,
+    sendKeyboardBatch,
     sendMouse,
     sendConsumer,
     sendGamepad,

@@ -30,6 +30,12 @@ impl DmaCaptureLayout<'_> {
                 b"BGR3" => self.width.checked_mul(3)?,
                 _ => return None,
             }
+        } else if self.driver == "rkcif" {
+            // RK628 -> rkcif HDMI capture: single-planar NV12 for RKMPP DMA encoding.
+            match &self.fourcc {
+                b"NV12" => self.width,
+                _ => return None,
+            }
         } else if self.configurable_usb
             && self.single_planar
             && self.driver == "uvcvideo"
@@ -146,6 +152,20 @@ mod tests {
         layout.fourcc = *b"MJPG";
         layout.stride = 0;
         assert_eq!(layout.minimum_bytes(), Some(4));
+    }
+
+    #[test]
+    fn rkcif_nv12_allows_dma_encoding() {
+        let mut layout = usb();
+        layout.driver = "rkcif";
+        layout.bus_info = "platform:rk628-csi";
+        layout.configurable_usb = false;
+        layout.single_planar = false;
+        layout.fourcc = *b"NV12";
+        layout.width = 1920;
+        layout.height = 1080;
+        layout.stride = 1920;
+        assert_eq!(layout.minimum_bytes(), Some(3_110_400));
     }
 
     #[test]

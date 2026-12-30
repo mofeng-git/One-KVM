@@ -136,6 +136,7 @@ const ENCODE_ERROR_THROTTLE_SECS: u64 = 5;
 
 static PROCESS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
+use crate::config::round_video_fps;
 use crate::error::{AppError, Result};
 use crate::utils::LogThrottler;
 use crate::video::capture::runtime::{
@@ -393,7 +394,7 @@ impl SharedVideoPipelineConfig {
     fn align_source_fps(&mut self, source_fps: Option<f64>) {
         if self.control_mode == VideoControlMode::SourceFollowing {
             if let Some(fps) = source_fps {
-                self.fps = fps.round().clamp(1.0, 120.0) as u32;
+                self.fps = round_video_fps(fps);
             }
         }
     }
@@ -1410,10 +1411,7 @@ impl SharedVideoPipeline {
                 if let Some(s) = preopened {
                     resolution = s.resolution();
                     pixel_format = s.format();
-                    active_fps = s
-                        .source_fps()
-                        .map(|fps| fps.round().clamp(1.0, 120.0) as u32)
-                        .unwrap_or(config.fps);
+                    active_fps = s.source_fps().map_or(config.fps, round_video_fps);
                     stride = s.stride();
                     initial_geometry = Some((resolution, pixel_format));
                     stream = Some(s);
@@ -1494,10 +1492,8 @@ impl SharedVideoPipeline {
                                 let new_res = new_stream.resolution();
                                 let new_fmt = new_stream.format();
                                 let new_stride = new_stream.stride();
-                                let new_fps = new_stream
-                                    .source_fps()
-                                    .map(|fps| fps.round().clamp(1.0, 120.0) as u32)
-                                    .unwrap_or(config.fps);
+                                let new_fps =
+                                    new_stream.source_fps().map_or(config.fps, round_video_fps);
 
                                 // Pre-probe was skipped (no signal at pipeline start) but the
                                 // encoder was sized to saved settings — if DV timings now
@@ -2399,6 +2395,10 @@ mod tests {
         config.align_source_fps(Some(59.94));
         assert_eq!(config.fps, 60);
         assert_eq!(config.gop_size(), 120);
+        config.align_source_fps(Some(144.0));
+        assert_eq!(config.fps, 144);
+        config.align_source_fps(Some(300.0));
+        assert_eq!(config.fps, 240);
     }
 
     #[test]

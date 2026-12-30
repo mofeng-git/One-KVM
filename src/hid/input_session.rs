@@ -22,6 +22,7 @@ impl InputSink for HidController {
             HidChannelEvent::Keyboard(e) => self.send_keyboard(e).await,
             HidChannelEvent::Mouse(e) => self.send_mouse(e).await,
             HidChannelEvent::Consumer(e) => self.send_consumer(e).await,
+            HidChannelEvent::KeyboardBatch(events) => self.send_keyboard_batch(events).await,
             HidChannelEvent::Gamepad(e) => self.send_gamepad(e).await,
         }
     }
@@ -37,14 +38,7 @@ struct HeldInputs {
 impl HeldInputs {
     fn observe(&mut self, event: &HidChannelEvent) {
         match event {
-            HidChannelEvent::Keyboard(e) => {
-                if e.event_type == KeyEventType::Down {
-                    self.keys.insert(e.key);
-                } else {
-                    self.keys.remove(&e.key);
-                }
-                self.modifiers = e.modifiers.to_hid_byte();
-            }
+            HidChannelEvent::Keyboard(e) => self.observe_key(e),
             HidChannelEvent::Mouse(e) => {
                 if let Some(button) = e.button {
                     match e.event_type {
@@ -54,12 +48,26 @@ impl HeldInputs {
                     }
                 }
             }
+            HidChannelEvent::KeyboardBatch(events) => {
+                for event in events {
+                    self.observe_key(event);
+                }
+            }
             HidChannelEvent::Gamepad(e) => {
                 self.gamepad_active = !e.is_neutral();
             }
             _ => {}
         }
     }
+    fn observe_key(&mut self, event: &KeyboardEvent) {
+        if event.event_type == KeyEventType::Down {
+            self.keys.insert(event.key);
+        } else {
+            self.keys.remove(&event.key);
+        }
+        self.modifiers = event.modifiers.to_hid_byte();
+    }
+
     fn releases(&self) -> Vec<HidChannelEvent> {
         let mut keys = self.keys.clone();
         for (bit, key) in [

@@ -435,8 +435,42 @@ impl OtgBackend {
         missing
     }
 
-    fn send_keyboard_report(&self, report: &KeyboardReport) -> Result<()> {
-        self.send_keyboard_report_impl(report, false)
+    fn send_keyboard_event(&self, event: &KeyboardEvent, reliable: bool) -> Result<()> {
+        let usb_key = event.key.to_hid_usage();
+
+        if event.key.is_modifier() {
+            let mut state = self.keyboard_state.lock();
+
+            if let Some(bit) = event.key.modifier_bit() {
+                match event.event_type {
+                    KeyEventType::Down => state.modifiers |= bit,
+                    KeyEventType::Up => state.modifiers &= !bit,
+                }
+            }
+
+            let report = state.clone();
+            drop(state);
+
+            self.send_keyboard_report_impl(&report, reliable)
+        } else {
+            let mut state = self.keyboard_state.lock();
+
+            state.modifiers = event.modifiers.to_hid_byte();
+
+            match event.event_type {
+                KeyEventType::Down => {
+                    state.add_key(usb_key);
+                }
+                KeyEventType::Up => {
+                    state.remove_key(usb_key);
+                }
+            }
+
+            let report = state.clone();
+            drop(state);
+
+            self.send_keyboard_report_impl(&report, reliable)
+        }
     }
 
     fn send_keyboard_report_impl(&self, report: &KeyboardReport, reliable: bool) -> Result<()> {
@@ -453,7 +487,7 @@ impl OtgBackend {
                 match self.write_with_timeout(file, &data) {
                     Ok(false) => Err(std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
-                        "Keyboard release timed out",
+                        "Keyboard report timed out",
                     )),
                     result => result,
                 }
@@ -1077,42 +1111,22 @@ impl HidBackend for OtgBackend {
     }
 
     async fn send_keyboard(&self, event: KeyboardEvent) -> Result<()> {
-        let usb_key = event.key.to_hid_usage();
+        self.send_keyboard_event(&event, false)
+    }
 
-        if event.key.is_modifier() {
-            let mut state = self.keyboard_state.lock();
-
-            if let Some(bit) = event.key.modifier_bit() {
-                match event.event_type {
-                    KeyEventType::Down => state.modifiers |= bit,
-                    KeyEventType::Up => state.modifiers &= !bit,
-                }
+    async fn send_keyboard_batch(&self, events: &[KeyboardEvent]) -> Result<()> {
+        // process_hid_event runs the entire batch in spawn_blocking. Keep
+        // reports ordered and leave time for the host to poll the endpoint.
+        for (index, event) in events.iter().enumerate() {
+            self.send_keyboard_event(event, true)?;
+            if index + 1 < events.len() {
+                let delay_ms = match event.event_type {
+                    KeyEventType::Down => 8,
+                    KeyEventType::Up => 4,
+                };
+                std::thread::sleep(Duration::from_millis(delay_ms));
             }
-
-            let report = state.clone();
-            drop(state);
-
-            self.send_keyboard_report(&report)?;
-        } else {
-            let mut state = self.keyboard_state.lock();
-
-            state.modifiers = event.modifiers.to_hid_byte();
-
-            match event.event_type {
-                KeyEventType::Down => {
-                    state.add_key(usb_key);
-                }
-                KeyEventType::Up => {
-                    state.remove_key(usb_key);
-                }
-            }
-
-            let report = state.clone();
-            drop(state);
-
-            self.send_keyboard_report(&report)?;
         }
-
         Ok(())
     }
 

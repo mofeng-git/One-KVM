@@ -12,12 +12,13 @@ use tokio::sync::RwLock;
 use tracing::{debug, error, info, trace, warn};
 
 use super::device::{
-    bridge as csi_bridge, enumerate_devices, find_best_device, is_csi_hdmi_bridge,
-    parse_bridge_kind, resolve_video_input_config, select_recovery_device, VideoControlMode,
+    bridge as csi_bridge, enumerate_devices, is_csi_hdmi_bridge, parse_bridge_kind,
+    resolve_video_input_config, select_capture_device, select_recovery_device, VideoControlMode,
     VideoDevice, VideoDeviceInfo, VideoDeviceRecoveryHint,
 };
 use super::format::{PixelFormat, Resolution};
 use super::frame::{FrameBuffer, FrameBufferPool, VideoFrame};
+use crate::config::round_video_fps;
 use crate::error::{AppError, Result};
 use crate::events::{EventBus, StreamKind, SystemEvent};
 use crate::stream::MjpegStreamHandler;
@@ -170,6 +171,8 @@ pub struct Streamer {
     current_device: RwLock<Option<VideoDeviceInfo>>,
     state: RwLock<StreamerState>,
     start_lock: tokio::sync::Mutex<()>,
+    init_lock: tokio::sync::Mutex<()>,
+    pub(super) config_store: RwLock<Option<crate::config::ConfigStore>>,
     direct_stop: AtomicBool,
     direct_active: AtomicBool,
     direct_handle: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -209,6 +212,8 @@ impl Streamer {
             current_device: RwLock::new(None),
             state: RwLock::new(StreamerState::Uninitialized),
             start_lock: tokio::sync::Mutex::new(()),
+            init_lock: tokio::sync::Mutex::new(()),
+            config_store: RwLock::new(None),
             direct_stop: AtomicBool::new(false),
             direct_active: AtomicBool::new(false),
             direct_handle: tokio::sync::Mutex::new(None),
@@ -235,6 +240,8 @@ impl Streamer {
             current_device: RwLock::new(None),
             state: RwLock::new(StreamerState::Uninitialized),
             start_lock: tokio::sync::Mutex::new(()),
+            init_lock: tokio::sync::Mutex::new(()),
+            config_store: RwLock::new(None),
             direct_stop: AtomicBool::new(false),
             direct_active: AtomicBool::new(false),
             direct_handle: tokio::sync::Mutex::new(None),
@@ -279,6 +286,12 @@ impl Streamer {
     /// Get current state
     pub async fn state(&self) -> StreamerState {
         *self.state.read().await
+    }
+
+    /// Whether the streamer still needs to discover and bind a capture device.
+    pub async fn needs_initialization(&self) -> bool {
+        *self.state.read().await == StreamerState::Uninitialized
+            || self.current_device.read().await.is_none()
     }
 
     /// Check if config is currently being changed
@@ -332,6 +345,7 @@ impl Streamer {
                 "Select a capture device for this computer".into(),
             ));
         }
+        let _init_lock = self.init_lock.lock().await;
         // Set config_changing flag to prevent frontend mode sync during config change
         self.config_changing
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -356,18 +370,11 @@ impl Streamer {
         resolution: Resolution,
         fps: u32,
     ) -> Result<()> {
-        let devices = enumerate_devices()?;
-        let device = if device_path.eq_ignore_ascii_case("auto") {
-            devices
-                .into_iter()
-                .next()
-                .ok_or_else(|| AppError::VideoError("No video devices found".to_string()))?
-        } else {
-            devices
-                .into_iter()
-                .find(|d| crate::video::device::same_device_path(&d.path, device_path))
-                .ok_or_else(|| AppError::VideoError("Video device not found".to_string()))?
-        };
+        let device = select_capture_device(
+            enumerate_devices()?,
+            (!device_path.eq_ignore_ascii_case("auto")).then_some(device_path),
+            crate::utils::recovery::requires_bound_video(),
+        )?;
 
         let resolved = self.resolve_capture_config(&device, format, resolution, fps)?;
         let format = resolved.format;
@@ -437,33 +444,55 @@ impl Streamer {
         Ok(())
     }
 
-    /// Initialize with auto-detected device
+    /// Retry the live configuration after a failed boot probe. StreamerConfig
+    /// contains negotiated values only after a successful device selection.
     pub async fn init_auto(self: &Arc<Self>) -> Result<()> {
-        if crate::utils::recovery::requires_bound_video() {
+        let _guard = self.init_lock.lock().await;
+        if !self.needs_initialization().await {
+            return Ok(());
+        }
+        let saved = self
+            .config_store
+            .read()
+            .await
+            .as_ref()
+            .map(crate::config::ConfigStore::get);
+        let bound = crate::utils::recovery::requires_bound_video();
+        let requested = saved.as_ref().and_then(|app| app.video.explicit_device());
+        if bound && requested.is_none() {
             return Err(AppError::VideoError(
                 "No capture device available for the active computer".into(),
             ));
         }
-        info!("Auto-detecting video device...");
-
-        let device = find_best_device()?;
-        info!("Found device: {} ({})", device.name, device.path.display());
-
-        self.init_with_device(device).await
+        #[cfg(target_os = "linux")]
+        if requested.is_some_and(|path| !std::path::Path::new(path).exists()) {
+            return Err(AppError::VideoError("Video device not found".into()));
+        }
+        let devices = tokio::task::spawn_blocking(enumerate_devices)
+            .await
+            .map_err(|e| AppError::VideoError(e.to_string()))??;
+        let device = select_capture_device(devices, requested, bound)?;
+        self.initialize_device(device, saved.as_deref()).await
     }
 
-    /// Initialize with specific device
     pub async fn init_with_device(self: &Arc<Self>, device: VideoDeviceInfo) -> Result<()> {
-        info!(
-            "Initializing streamer with device: {} ({})",
-            device.name,
-            device.path.display()
-        );
+        let _guard = self.init_lock.lock().await;
+        self.initialize_device(device, None).await
+    }
 
-        let config = self.config.read().await;
-        let resolved =
-            self.resolve_capture_config(&device, config.format, config.resolution, config.fps)?;
-        drop(config);
+    async fn initialize_device(
+        &self,
+        device: VideoDeviceInfo,
+        saved: Option<&crate::config::AppConfig>,
+    ) -> Result<()> {
+        let (format, resolution, fps) = if let Some(app) = saved {
+            let (format, resolution) = app.video.capture_format();
+            (format, resolution, app.video.fps)
+        } else {
+            let config = self.config.read().await;
+            (config.format, config.resolution, config.fps)
+        };
+        let resolved = self.resolve_capture_config(&device, format, resolution, fps)?;
 
         // Update config with actual values
         {
@@ -657,8 +686,9 @@ impl Streamer {
             return Ok(());
         }
 
-        if state == StreamerState::Uninitialized {
-            // Auto-initialize if not done
+        if self.needs_initialization().await {
+            // Auto-initialize if not done or if an earlier boot-time attempt
+            // happened before the capture device appeared.
             self.init_auto().await?;
         }
 
@@ -1018,10 +1048,7 @@ impl Streamer {
 
             let resolution = stream.resolution();
             let pixel_format = stream.format();
-            let source_fps = stream
-                .source_fps()
-                .map(|fps| fps.round().clamp(1.0, 120.0) as u32)
-                .unwrap_or(config.fps);
+            let source_fps = stream.source_fps().map_or(config.fps, round_video_fps);
             let stride = stream.stride();
 
             if control_mode == VideoControlMode::SourceFollowing {
@@ -1556,6 +1583,8 @@ impl Default for Streamer {
             current_device: RwLock::new(None),
             state: RwLock::new(StreamerState::Uninitialized),
             start_lock: tokio::sync::Mutex::new(()),
+            init_lock: tokio::sync::Mutex::new(()),
+            config_store: RwLock::new(None),
             direct_stop: AtomicBool::new(false),
             direct_active: AtomicBool::new(false),
             direct_handle: tokio::sync::Mutex::new(None),
