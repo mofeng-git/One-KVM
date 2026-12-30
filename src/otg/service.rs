@@ -5,6 +5,7 @@ use tracing::{debug, info, warn};
 use typeshare::typeshare;
 
 use super::bridge::{run_command, NetworkBridgeRuntime};
+use super::hid::ConsumerGamepadMode;
 use super::manager::{wait_for_hid_devices, GadgetDescriptor, OtgGadgetManager};
 use super::msd::{MsdFunction, MsdInquiryStrings, MsdLunConfig};
 use crate::config::{
@@ -17,8 +18,7 @@ pub struct HidDevicePaths {
     pub keyboard: Option<PathBuf>,
     pub mouse_relative: Option<PathBuf>,
     pub mouse_absolute: Option<PathBuf>,
-    pub consumer: Option<PathBuf>,
-    pub gamepad: Option<PathBuf>,
+    pub consumer_gamepad: Option<(PathBuf, ConsumerGamepadMode)>,
     pub udc: Option<String>,
     pub keyboard_leds_enabled: bool,
 }
@@ -54,14 +54,14 @@ pub struct OtgRuntimeStatus {
 impl HidDevicePaths {
     pub fn existing_paths(&self) -> Vec<PathBuf> {
         [
-            &self.keyboard,
-            &self.mouse_relative,
-            &self.mouse_absolute,
-            &self.consumer,
-            &self.gamepad,
+            self.keyboard.as_ref(),
+            self.mouse_relative.as_ref(),
+            self.mouse_absolute.as_ref(),
+            self.consumer_gamepad.as_ref().map(|(path, _)| path),
         ]
         .into_iter()
-        .filter_map(|p| p.as_ref().cloned())
+        .flatten()
+        .cloned()
         .collect()
     }
 }
@@ -542,39 +542,17 @@ impl OtgService {
                 }
             }
 
-            // Kernel f_hid supports at most 4 HID function instances. Combine
-            // consumer control and gamepad into one interface (report IDs 1/2)
-            // only when both are enabled; otherwise avoid spending an extra
-            // endpoint on an optional function.
-            match (hid_functions.consumer, desired.gamepad_enabled) {
-                (true, true) => match manager.add_consumer_gamepad() {
-                    Ok(path) => {
-                        paths.consumer = Some(path.clone());
-                        paths.gamepad = Some(path);
-                    }
+            if let Some(mode) =
+                ConsumerGamepadMode::from_enabled(hid_functions.consumer, desired.gamepad_enabled)
+            {
+                match manager.add_consumer_gamepad(mode) {
+                    Ok(path) => paths.consumer_gamepad = Some((path, mode)),
                     Err(e) => {
-                        let error = format!("Failed to add consumer/gamepad HID function: {}", e);
+                        let error = format!("Failed to add {mode:?} HID function: {e}");
                         self.state.write().await.error = Some(error.clone());
                         return Err(AppError::Internal(error));
                     }
-                },
-                (true, false) => match manager.add_consumer_control() {
-                    Ok(path) => paths.consumer = Some(path),
-                    Err(e) => {
-                        let error = format!("Failed to add consumer HID function: {}", e);
-                        self.state.write().await.error = Some(error.clone());
-                        return Err(AppError::Internal(error));
-                    }
-                },
-                (false, true) => match manager.add_gamepad() {
-                    Ok(gamepad) => paths.gamepad = Some(gamepad),
-                    Err(e) => {
-                        let error = format!("Failed to add gamepad HID function: {}", e);
-                        self.state.write().await.error = Some(error.clone());
-                        return Err(AppError::Internal(error));
-                    }
-                },
-                (false, false) => {}
+                }
             }
 
             hid_paths = Some(paths);
@@ -772,6 +750,7 @@ mod tests {
             backend: HidBackend::Ch9329Otg,
             otg_udc: Some("test.udc".into()),
             otg_keyboard_leds: true,
+            otg_gamepad: true,
             ..Default::default()
         };
         for mask in 0..8 {
@@ -790,6 +769,7 @@ mod tests {
             let desired = OtgDesiredState::from_config(&hid, &msd, &network, &uac).unwrap();
             assert!(!desired.hid_enabled());
             assert!(!desired.keyboard_leds);
+            assert!(!desired.gamepad_enabled);
             assert_eq!(desired.msd_enabled, msd.enabled);
             assert_eq!(desired.network_enabled(), network.enabled);
             assert_eq!(desired.uac.enabled, uac.enabled);

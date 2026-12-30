@@ -219,19 +219,11 @@ function sendConsumer(event: HidConsumerEvent): Promise<void> {
   })
 }
 
-function sendGamepad(report: Uint8Array): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN) {
-      reject(new Error('WebSocket not connected'))
-      return
-    }
-    try {
-      wsInstance.send(encodeGamepadReport(report))
-      resolve()
-    } catch (err) {
-      reject(err)
-    }
-  })
+function sendGamepad(report: Uint8Array) {
+  if (!wsInstance || wsInstance.readyState !== WebSocket.OPEN || hidUnavailable.value) {
+    throw new Error('HID unavailable')
+  }
+  wsInstance.send(encodeGamepadReport(report))
 }
 
 export function useHidWebSocket() {

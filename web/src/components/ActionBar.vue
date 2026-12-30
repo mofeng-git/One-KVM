@@ -2,7 +2,6 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSystemStore } from '@/stores/system'
-import { useFeatureVisibility } from '@/composables/useFeatureVisibility'
 import type { VideoRotation, VideoScaleMode } from '@/composables/useVideoScaling'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
@@ -65,7 +64,6 @@ import type { ConsoleLayout } from '@/composables/useConsoleLayout'
 
 const { t, locale } = useI18n()
 const systemStore = useSystemStore()
-const featureVisibility = useFeatureVisibility()
 const pluginStore = usePluginStore()
 const toolbarPlugins = computed(() => pluginStore.installed.filter(plugin => pluginMenuId(plugin) === consoleToolbarMenu))
 const openTool = ref<string | null>(null)
@@ -85,6 +83,7 @@ const props = defineProps<{
   atxEnabled?: boolean
   showTerminal?: boolean
   showPasteText?: boolean
+  showGamepad?: boolean
   showMic?: boolean
   scaleMode?: VideoScaleMode
   sourceSizeAvailable?: boolean
@@ -113,7 +112,7 @@ const atxEnabled = computed(() => props.atxEnabled === true)
 const showStats = computed(() => (props.videoMode ?? 'mjpeg') !== 'mjpeg' && !props.directH264)
 const showPasteText = computed(() => props.showPasteText !== false)
 const showMic = computed(() => props.showMic === true)
-const showGamepad = computed(() => featureVisibility.value.gamepad)
+const showGamepad = computed(() => props.showGamepad === true)
 
 
 const emit = defineEmits<{

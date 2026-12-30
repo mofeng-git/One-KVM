@@ -397,7 +397,7 @@ impl HidConfig {
                 "macOS drag compatibility requires both OTG mouse interfaces".to_string(),
             ));
         }
-        if functions.is_empty() {
+        if functions.is_empty() && !self.otg_gamepad {
             return Err(crate::error::AppError::BadRequest(
                 "OTG HID functions cannot be empty".to_string(),
             ));
@@ -434,6 +434,20 @@ impl HidConfig {
 #[cfg(test)]
 mod bluetooth_tests {
     use super::*;
+    #[test]
+    fn gamepad_is_opt_in_and_can_be_the_only_otg_input() {
+        let mut hid = HidConfig {
+            backend: HidBackend::Otg,
+            otg_profile: OtgHidProfile::Custom,
+            otg_functions: OtgHidFunctions::disabled(),
+            ..Default::default()
+        };
+        assert!(!hid.otg_gamepad);
+        assert!(hid.validate_otg_functions().is_err());
+        hid.otg_gamepad = true;
+        assert!(hid.validate_otg_functions().is_ok());
+    }
+
     #[test]
     fn composite_mode_preserves_usb_functions_and_saved_otg_profile() {
         let mut config = crate::config::AppConfig::default();

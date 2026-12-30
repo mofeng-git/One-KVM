@@ -12,14 +12,31 @@ use super::report_desc::{
 };
 use crate::error::Result;
 
+/// Consumer control and the gamepad always occupy at most one f_hid instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsumerGamepadMode {
+    Consumer,
+    Gamepad,
+    Shared,
+}
+
+impl ConsumerGamepadMode {
+    pub fn from_enabled(consumer: bool, gamepad: bool) -> Option<Self> {
+        match (consumer, gamepad) {
+            (false, false) => None,
+            (true, false) => Some(Self::Consumer),
+            (false, true) => Some(Self::Gamepad),
+            (true, true) => Some(Self::Shared),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum HidFunctionType {
     Keyboard,
     MouseRelative,
     MouseAbsolute,
-    ConsumerControl,
-    Gamepad,
-    GamepadConsumer,
+    ConsumerGamepad(ConsumerGamepadMode),
 }
 
 impl HidFunctionType {
@@ -28,9 +45,7 @@ impl HidFunctionType {
             HidFunctionType::Keyboard => 1,
             HidFunctionType::MouseRelative => 2,
             HidFunctionType::MouseAbsolute => 2,
-            HidFunctionType::ConsumerControl => 0,
-            HidFunctionType::Gamepad => 0,
-            HidFunctionType::GamepadConsumer => 0,
+            HidFunctionType::ConsumerGamepad(_) => 0,
         }
     }
 
@@ -39,9 +54,7 @@ impl HidFunctionType {
             HidFunctionType::Keyboard => 1,
             HidFunctionType::MouseRelative => 1,
             HidFunctionType::MouseAbsolute => 0,
-            HidFunctionType::ConsumerControl => 0,
-            HidFunctionType::Gamepad => 0,
-            HidFunctionType::GamepadConsumer => 0,
+            HidFunctionType::ConsumerGamepad(_) => 0,
         }
     }
 
@@ -52,9 +65,9 @@ impl HidFunctionType {
             HidFunctionType::Keyboard => 16,
             HidFunctionType::MouseRelative => 4,
             HidFunctionType::MouseAbsolute => 6,
-            HidFunctionType::ConsumerControl => 2,
-            HidFunctionType::Gamepad => 10,
-            HidFunctionType::GamepadConsumer => 11,
+            HidFunctionType::ConsumerGamepad(ConsumerGamepadMode::Consumer) => 2,
+            HidFunctionType::ConsumerGamepad(ConsumerGamepadMode::Gamepad) => 10,
+            HidFunctionType::ConsumerGamepad(ConsumerGamepadMode::Shared) => 11,
         }
     }
 
@@ -69,9 +82,9 @@ impl HidFunctionType {
             }
             HidFunctionType::MouseRelative => MOUSE_RELATIVE,
             HidFunctionType::MouseAbsolute => MOUSE_ABSOLUTE,
-            HidFunctionType::ConsumerControl => CONSUMER_CONTROL,
-            HidFunctionType::Gamepad => GAMEPAD,
-            HidFunctionType::GamepadConsumer => GAMEPAD_CONSUMER,
+            HidFunctionType::ConsumerGamepad(ConsumerGamepadMode::Consumer) => CONSUMER_CONTROL,
+            HidFunctionType::ConsumerGamepad(ConsumerGamepadMode::Gamepad) => GAMEPAD,
+            HidFunctionType::ConsumerGamepad(ConsumerGamepadMode::Shared) => &GAMEPAD_CONSUMER,
         }
     }
 }
@@ -112,28 +125,10 @@ impl HidFunction {
         }
     }
 
-    pub fn consumer_control(instance: u8) -> Self {
+    pub fn consumer_gamepad(instance: u8, mode: ConsumerGamepadMode) -> Self {
         Self {
             instance,
-            func_type: HidFunctionType::ConsumerControl,
-            name: format!("hid.usb{}", instance),
-            keyboard_leds: false,
-        }
-    }
-
-    pub fn gamepad(instance: u8) -> Self {
-        Self {
-            instance,
-            func_type: HidFunctionType::Gamepad,
-            name: format!("hid.usb{}", instance),
-            keyboard_leds: false,
-        }
-    }
-
-    pub fn gamepad_consumer(instance: u8) -> Self {
-        Self {
-            instance,
-            func_type: HidFunctionType::GamepadConsumer,
+            func_type: HidFunctionType::ConsumerGamepad(mode),
             name: format!("hid.usb{}", instance),
             keyboard_leds: false,
         }
@@ -232,6 +227,26 @@ mod tests {
             assert!(report.len() < max_packet);
             assert_eq!(max_packet, 16);
         }
+    }
+
+    #[test]
+    fn shared_interface_keeps_both_collections_and_fits_the_biggest_report() {
+        let gadget = tempfile::tempdir().unwrap();
+        let function = HidFunction::consumer_gamepad(3, ConsumerGamepadMode::Shared);
+        function.create(gadget.path()).unwrap();
+        let path = function.function_path(gadget.path());
+        assert_eq!(
+            std::fs::read_to_string(path.join("report_length"))
+                .unwrap()
+                .trim(),
+            "11"
+        );
+        let descriptor = std::fs::read(path.join("report_desc")).unwrap();
+        let (consumer, gamepad) = descriptor.split_at(CONSUMER_CONTROL.len() + 2);
+        assert_eq!(&consumer[..8], &[5, 12, 9, 1, 0xa1, 1, 0x85, 1]);
+        assert_eq!(&gamepad[..8], &[5, 1, 9, 5, 0xa1, 1, 0x85, 2]);
+        assert_eq!(&consumer[8..], &CONSUMER_CONTROL[6..]);
+        assert_eq!(&gamepad[8..], &GAMEPAD[6..]);
     }
 
     #[test]

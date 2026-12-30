@@ -210,6 +210,31 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn disconnect_releases_only_an_active_gamepad_once() {
+        for stop_first in [false, true] {
+            let sink = Sink::default();
+            let session = HidInputSession::default();
+            let mut active = GamepadReport::neutral();
+            active.bytes[0] = 1;
+            session
+                .dispatch(&sink, HidChannelEvent::Gamepad(active))
+                .await
+                .unwrap();
+            if stop_first {
+                session
+                    .dispatch(&sink, HidChannelEvent::Gamepad(GamepadReport::neutral()))
+                    .await
+                    .unwrap();
+            }
+            session.close(&sink).await.unwrap();
+            session.close(&sink).await.unwrap();
+            let events = sink.events.lock().await;
+            assert_eq!(events.len(), 2);
+            assert!(matches!(&events[1], HidChannelEvent::Gamepad(report) if report.is_neutral()));
+        }
+    }
+
+    #[tokio::test]
     async fn idle_disconnect_does_not_reset_peer() {
         let sink = Sink::default();
         let session = HidInputSession::default();

@@ -1,5 +1,5 @@
 //! Linux gadget HID: `/dev/hidg*` opened from [`crate::otg::OtgService`].
-//! Typical nodes: hidg0 keyboard, hidg1 relative mouse, hidg2 absolute, hidg3 consumer control.
+//! Typical nodes: hidg0 keyboard, hidg1 relative mouse, hidg2 absolute, hidg3 consumer control/gamepad.
 //!
 //! Polled timed writes (JetKVM-style). Treat `ESHUTDOWN` (108) by closing handles and reopening; keep fd on `EAGAIN` (11). Host/gadget teardown during MSD resembles PiKVM. <https://github.com/raspberrypi/linux/issues/4373>
 
@@ -28,6 +28,8 @@ use super::types::{
 use super::{is_mouse_write_timeout, OTG_MOUSE_WRITE_TIMEOUT};
 use crate::error::{AppError, Result};
 use crate::events::LedState;
+use crate::otg::hid::ConsumerGamepadMode;
+use crate::otg::report_desc::{CONSUMER_REPORT_ID, GAMEPAD_REPORT_ID};
 use crate::otg::{wait_for_hid_devices, HidDevicePaths};
 
 #[derive(Debug, Clone, Copy)]
@@ -35,8 +37,7 @@ enum DeviceType {
     Keyboard,
     MouseRelative,
     MouseAbsolute,
-    ConsumerControl,
-    Gamepad,
+    ConsumerGamepad,
 }
 
 impl LedState {
@@ -76,13 +77,11 @@ pub struct OtgBackend {
     keyboard_path: Option<PathBuf>,
     mouse_rel_path: Option<PathBuf>,
     mouse_abs_path: Option<PathBuf>,
-    consumer_path: Option<PathBuf>,
-    gamepad_path: Option<PathBuf>,
+    consumer_gamepad: Option<(PathBuf, ConsumerGamepadMode)>,
     keyboard_dev: Mutex<Option<File>>,
     mouse_rel_dev: Mutex<Option<File>>,
     mouse_abs_dev: Mutex<Option<File>>,
-    consumer_dev: Mutex<Option<File>>,
-    gamepad_dev: Mutex<Option<File>>,
+    consumer_gamepad_dev: Mutex<Option<File>>,
     keyboard_leds_enabled: bool,
     keyboard_state: Mutex<KeyboardReport>,
     mouse_state: Mutex<MouseState>,
@@ -134,13 +133,11 @@ impl OtgBackend {
             keyboard_path: paths.keyboard,
             mouse_rel_path: paths.mouse_relative,
             mouse_abs_path: paths.mouse_absolute,
-            consumer_path: paths.consumer,
-            gamepad_path: paths.gamepad,
+            consumer_gamepad: paths.consumer_gamepad,
             keyboard_dev: Mutex::new(None),
             mouse_rel_dev: Mutex::new(None),
             mouse_abs_dev: Mutex::new(None),
-            consumer_dev: Mutex::new(None),
-            gamepad_dev: Mutex::new(None),
+            consumer_gamepad_dev: Mutex::new(None),
             keyboard_leds_enabled: paths.keyboard_leds_enabled,
             keyboard_state: Mutex::new(KeyboardReport::default()),
             mouse_state: Mutex::new(MouseState::default()),
@@ -269,20 +266,16 @@ impl OtgBackend {
         crate::otg::configfs::find_udc()
     }
 
-    fn gamepad_shared_with_consumer(&self) -> bool {
-        self.consumer_path.is_some() && self.consumer_path == self.gamepad_path
-    }
-
     /// PiKVM-style: drop handle if node missing; reopen when path reappears.
     fn ensure_device(&self, device_type: DeviceType) -> Result<()> {
-        let shared = self.gamepad_shared_with_consumer();
         let (path_opt, dev_mutex) = match device_type {
-            DeviceType::Keyboard => (&self.keyboard_path, &self.keyboard_dev),
-            DeviceType::MouseRelative => (&self.mouse_rel_path, &self.mouse_rel_dev),
-            DeviceType::MouseAbsolute => (&self.mouse_abs_path, &self.mouse_abs_dev),
-            DeviceType::ConsumerControl => (&self.consumer_path, &self.consumer_dev),
-            DeviceType::Gamepad if shared => (&self.consumer_path, &self.consumer_dev),
-            DeviceType::Gamepad => (&self.gamepad_path, &self.gamepad_dev),
+            DeviceType::Keyboard => (self.keyboard_path.as_ref(), &self.keyboard_dev),
+            DeviceType::MouseRelative => (self.mouse_rel_path.as_ref(), &self.mouse_rel_dev),
+            DeviceType::MouseAbsolute => (self.mouse_abs_path.as_ref(), &self.mouse_abs_dev),
+            DeviceType::ConsumerGamepad => (
+                self.consumer_gamepad.as_ref().map(|(path, _)| path),
+                &self.consumer_gamepad_dev,
+            ),
         };
 
         let path = match path_opt {
@@ -406,8 +399,10 @@ impl OtgBackend {
         self.keyboard_path.as_ref().is_none_or(|p| p.exists())
             && self.mouse_rel_path.as_ref().is_none_or(|p| p.exists())
             && self.mouse_abs_path.as_ref().is_none_or(|p| p.exists())
-            && self.consumer_path.as_ref().is_none_or(|p| p.exists())
-            && self.gamepad_path.as_ref().is_none_or(|p| p.exists())
+            && self
+                .consumer_gamepad
+                .as_ref()
+                .is_none_or(|(path, _)| path.exists())
     }
 
     pub fn get_missing_devices(&self) -> Vec<String> {
@@ -427,7 +422,7 @@ impl OtgBackend {
                 missing.push(path.display().to_string());
             }
         }
-        if let Some(ref path) = self.gamepad_path {
+        if let Some((path, _)) = &self.consumer_gamepad {
             if !path.exists() {
                 missing.push(path.display().to_string());
             }
@@ -706,56 +701,17 @@ impl OtgBackend {
         )
     }
 
-    /// Press (`usage`) then release (`0x0000`).
     fn send_consumer_report(&self, usage: u16) -> Result<()> {
-        if self.consumer_path.is_none() {
-            return Ok(());
-        }
-
-        self.ensure_device(DeviceType::ConsumerControl)?;
-
-        let mut dev = self.consumer_dev.lock();
-        if let Some(ref mut file) = *dev {
-            let shared_with_gamepad = self.consumer_path == self.gamepad_path;
-            let mut report = [0u8; 3];
-            let data: &[u8] = if shared_with_gamepad {
-                report[0] = 0x01;
-                report[1] = (usage & 0xFF) as u8;
-                report[2] = (usage >> 8) as u8;
-                &report[..]
-            } else {
-                report[0] = (usage & 0xFF) as u8;
-                report[1] = (usage >> 8) as u8;
-                &report[..2]
-            };
-            match self.write_with_timeout(file, data) {
-                Ok(true) => {
-                    trace!("Sent consumer report: {:02X?}", data);
-                    let release_report = [0x01u8, 0u8, 0u8];
-                    let release: &[u8] = if shared_with_gamepad {
-                        &release_report[..]
-                    } else {
-                        &release_report[..2]
-                    };
-                    let _ = self.write_with_timeout(file, release);
-                    self.mark_online();
-                    self.reset_error_count();
-                    Ok(())
-                }
-                Ok(false) => Ok(()),
-                Err(e) => self.handle_write_error(
-                    &mut dev,
-                    e,
-                    "Failed to write consumer report",
-                    "Consumer control",
-                ),
+        let [lo, hi] = usage.to_le_bytes();
+        match self.consumer_gamepad {
+            Some((_, ConsumerGamepadMode::Consumer)) => {
+                self.write_consumer_gamepad(&[&[lo, hi], &[0, 0]])
             }
-        } else {
-            Err(AppError::HidError {
-                backend: "otg".to_string(),
-                reason: "Consumer control device not opened".to_string(),
-                error_code: "not_opened".to_string(),
-            })
+            Some((_, ConsumerGamepadMode::Shared)) => self.write_consumer_gamepad(&[
+                &[CONSUMER_REPORT_ID, lo, hi],
+                &[CONSUMER_REPORT_ID, 0, 0],
+            ]),
+            _ => Ok(()),
         }
     }
 
@@ -764,58 +720,45 @@ impl OtgBackend {
     }
 
     fn send_gamepad_report(&self, report: &GamepadReport) -> Result<()> {
-        if self.gamepad_path.is_none() {
-            return Ok(());
-        }
-        self.ensure_device(DeviceType::Gamepad)?;
-        let shared_with_consumer = self.gamepad_shared_with_consumer();
-        let mut dev = if shared_with_consumer {
-            self.consumer_dev.lock()
-        } else {
-            self.gamepad_dev.lock()
-        };
-        if let Some(ref mut file) = *dev {
-            let report_with_id;
-            let data = if shared_with_consumer {
-                report_with_id = {
-                    let mut value = [0u8; 11];
-                    value[0] = 0x02;
-                    value[1..].copy_from_slice(&report.bytes);
-                    value
-                };
-                &report_with_id[..]
-            } else {
-                &report.bytes[..]
-            };
-            match self.write_with_timeout(file, data) {
-                Ok(true) => {
-                    trace!("Sent gamepad report: {:02X?}", data);
-                    self.mark_online();
-                    self.reset_error_count();
-                    Ok(())
-                }
-                Ok(false) => {
-                    self.log_throttled_error("HID gamepad write timeout, dropped");
-                    Ok(())
-                }
-                Err(e) => self.handle_write_error(
-                    &mut dev,
-                    e,
-                    "Failed to write gamepad report",
-                    "Gamepad",
-                ),
+        match self.consumer_gamepad {
+            Some((_, ConsumerGamepadMode::Gamepad)) => {
+                self.write_consumer_gamepad(&[&report.bytes])
             }
-        } else {
-            Err(AppError::HidError {
-                backend: "otg".to_string(),
-                reason: "Gamepad device not opened".to_string(),
-                error_code: "not_opened".to_string(),
-            })
+            Some((_, ConsumerGamepadMode::Shared)) => {
+                let mut data = [0; 11];
+                data[0] = GAMEPAD_REPORT_ID;
+                data[1..].copy_from_slice(&report.bytes);
+                self.write_consumer_gamepad(&[&data])
+            }
+            _ => Ok(()),
         }
     }
 
-    pub fn send_gamepad(&self, report: GamepadReport) -> Result<()> {
-        self.send_gamepad_report(&report)
+    // Keep each multimedia press and release together on the same file handle.
+    fn write_consumer_gamepad(&self, reports: &[&[u8]]) -> Result<()> {
+        self.ensure_device(DeviceType::ConsumerGamepad)?;
+        let mut dev = self.consumer_gamepad_dev.lock();
+        let file = dev.as_mut().ok_or_else(|| AppError::HidError {
+            backend: "otg".into(),
+            reason: "Consumer/gamepad device not opened".into(),
+            error_code: "not_opened".into(),
+        })?;
+        for data in reports {
+            let error = match self.write_with_timeout(file, data) {
+                Ok(true) => continue,
+                Ok(false) => std::io::ErrorKind::TimedOut.into(),
+                Err(e) => e,
+            };
+            return self.handle_write_error(
+                &mut dev,
+                error,
+                "Failed to write HID report",
+                "Consumer/gamepad",
+            );
+        }
+        self.mark_online();
+        self.reset_error_count();
+        Ok(())
     }
 
     pub fn led_state(&self) -> LedState {
@@ -1036,7 +979,7 @@ impl HidBackend for OtgBackend {
         if let Some(ref path) = self.mouse_abs_path {
             device_paths.push(path.clone());
         }
-        if let Some(ref path) = self.consumer_path {
+        if let Some((path, _)) = &self.consumer_gamepad {
             device_paths.push(path.clone());
         }
 
@@ -1080,26 +1023,9 @@ impl HidBackend for OtgBackend {
             }
         }
 
-        if let Some(ref path) = self.consumer_path {
-            if path.exists() {
-                let file = Self::open_device(path)?;
-                *self.consumer_dev.lock() = Some(file);
-                debug!("Consumer control device opened: {}", path.display());
-            } else {
-                debug!("Consumer control device not found: {}", path.display());
-            }
-        }
-
-        if let Some(ref path) = self.gamepad_path {
-            if self.gamepad_shared_with_consumer() {
-                debug!("Gamepad shares consumer HID device: {}", path.display());
-            } else if path.exists() {
-                let file = Self::open_device(path)?;
-                *self.gamepad_dev.lock() = Some(file);
-                debug!("Gamepad device opened: {}", path.display());
-            } else {
-                debug!("Gamepad device not found: {}", path.display());
-            }
+        if let Some((path, mode)) = &self.consumer_gamepad {
+            *self.consumer_gamepad_dev.lock() = Some(Self::open_device(path)?);
+            debug!("{mode:?} HID device opened: {}", path.display());
         }
 
         self.initialized.store(true, Ordering::Relaxed);
@@ -1173,10 +1099,15 @@ impl HidBackend for OtgBackend {
 
         let gamepad_result = self.send_gamepad_report(&GamepadReport::neutral());
 
-        let errors = [keyboard_result, relative_result, absolute_result, gamepad_result]
-            .into_iter()
-            .filter_map(Result::err)
-            .collect::<Vec<_>>();
+        let errors = [
+            keyboard_result,
+            relative_result,
+            absolute_result,
+            gamepad_result,
+        ]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect::<Vec<_>>();
         if errors.iter().any(|error| !is_mouse_write_timeout(error)) {
             let reason = format!(
                 "HID reset incomplete: {}",
@@ -1207,8 +1138,7 @@ impl HidBackend for OtgBackend {
         *self.keyboard_dev.lock() = None;
         *self.mouse_rel_dev.lock() = None;
         *self.mouse_abs_dev.lock() = None;
-        *self.consumer_dev.lock() = None;
-        *self.gamepad_dev.lock() = None;
+        *self.consumer_gamepad_dev.lock() = None;
         self.initialized.store(false, Ordering::Relaxed);
         self.online.store(false, Ordering::Relaxed);
         self.notify_runtime_changed();
@@ -1224,8 +1154,7 @@ impl HidBackend for OtgBackend {
         *self.keyboard_dev.lock() = None;
         *self.mouse_rel_dev.lock() = None;
         *self.mouse_abs_dev.lock() = None;
-        *self.consumer_dev.lock() = None;
-        *self.gamepad_dev.lock() = None;
+        *self.consumer_gamepad_dev.lock() = None;
 
         self.initialized.store(false, Ordering::Relaxed);
         self.online.store(false, Ordering::Relaxed);
@@ -1270,8 +1199,7 @@ impl Drop for OtgBackend {
         *self.keyboard_dev.lock() = None;
         *self.mouse_rel_dev.lock() = None;
         *self.mouse_abs_dev.lock() = None;
-        *self.consumer_dev.lock() = None;
-        *self.gamepad_dev.lock() = None;
+        *self.consumer_gamepad_dev.lock() = None;
         debug!("OtgBackend dropped, device files closed");
     }
 }
@@ -1280,6 +1208,47 @@ impl Drop for OtgBackend {
 mod tests {
     use super::*;
     use std::io::{Seek, SeekFrom, Write};
+
+    #[tokio::test]
+    async fn consumer_and_gamepad_use_one_node_and_only_shared_reports_have_ids() {
+        let pad = GamepadReport {
+            bytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 0],
+        };
+        for (consumer, gamepad) in [(true, false), (false, true), (true, true), (false, false)] {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let paths = HidDevicePaths {
+                consumer_gamepad: ConsumerGamepadMode::from_enabled(consumer, gamepad)
+                    .map(|mode| (file.path().to_owned(), mode)),
+                ..Default::default()
+            };
+            assert_eq!(
+                paths.existing_paths().len(),
+                usize::from(consumer || gamepad)
+            );
+            let backend = OtgBackend::from_handles(paths).unwrap();
+            backend.send_consumer_report(0x0224).unwrap();
+            backend.send_gamepad(pad).await.unwrap();
+            backend.reset().await.unwrap();
+
+            let mut expected = Vec::new();
+            if consumer {
+                if gamepad {
+                    expected.extend([1, 0x24, 0x02, 1, 0, 0]);
+                } else {
+                    expected.extend([0x24, 0x02, 0, 0]);
+                }
+            }
+            if gamepad {
+                for report in [pad, GamepadReport::neutral()] {
+                    if consumer {
+                        expected.push(2);
+                    }
+                    expected.extend(report.bytes);
+                }
+            }
+            assert_eq!(fs::read(file.path()).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn test_led_state() {

@@ -30,6 +30,7 @@ export interface HidConsumerEvent {
 export const MSG_KEYBOARD = 0x01
 export const MSG_MOUSE = 0x02
 export const MSG_CONSUMER = 0x03
+export const MSG_GAMEPAD = 0x04
 export const MSG_KEYBOARD_BATCH = 0x05
 
 export interface HidKeyboardBatchStroke {
@@ -37,7 +38,6 @@ export interface HidKeyboardBatchStroke {
   key: CanonicalKey
   modifier?: number
 }
-export const MSG_GAMEPAD = 0x04
 
 // Keyboard event types
 export const KB_EVENT_DOWN = 0x00

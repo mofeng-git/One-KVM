@@ -495,12 +495,6 @@ export const hidApi = {
     return { success: true }
   },
 
-  gamepad: async (report: Uint8Array) => {
-    await ensureHidConnection()
-    await hidWs.sendGamepad(report)
-    return { success: true }
-  },
-
   connectWebSocket: () => hidWs.connect(),
   disconnectWebSocket: () => hidWs.disconnect(),
   isWebSocketConnected: () => hidWs.connected.value,

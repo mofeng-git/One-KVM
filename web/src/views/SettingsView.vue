@@ -517,7 +517,7 @@ const isKeyboardLedToggleDisabled = computed(
 const isHidFunctionSelectionValid = computed(() => {
   if (config.value.hid_backend !== 'otg') return true
   const f = config.value.hid_otg_functions
-  return !!(f.keyboard || f.mouse_relative || f.mouse_absolute || f.consumer)
+  return !!(f.keyboard || f.mouse_relative || f.mouse_absolute || f.consumer || config.value.hid_otg_gamepad)
 })
 
 function isValidInquiryString(value: string): boolean {
@@ -1659,9 +1659,10 @@ watch(targetId, () => {
                         <Separator />
                         <div class="flex items-center justify-between gap-4">
                           <div>
-                            <Label>{{ t('settings.otgFunctionGamepad') }}</Label>
+                            <Label for="otg-gamepad">{{ t('settings.otgFunctionGamepad') }}</Label>
+                            <p class="mt-1 text-xs text-muted-foreground">{{ t('settings.otgGamepadHint') }}</p>
                           </div>
-                          <Switch v-model="config.hid_otg_gamepad" />
+                          <Switch id="otg-gamepad" v-model="config.hid_otg_gamepad" />
                         </div>
                         <Separator />
                         <div class="flex items-center justify-between gap-4">

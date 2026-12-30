@@ -231,8 +231,8 @@ impl GamepadReport {
         }
     }
 
-    pub const fn is_neutral(&self) -> bool {
-        matches!(&self.bytes, [0, 0, 0, 128, 128, 128, 128, 0, 0, 8])
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::neutral()
     }
 }
 

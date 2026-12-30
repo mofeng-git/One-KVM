@@ -50,9 +50,9 @@ use super::{
 pub const MSG_KEYBOARD: u8 = 0x01;
 pub const MSG_MOUSE: u8 = 0x02;
 pub const MSG_CONSUMER: u8 = 0x03;
+pub const MSG_GAMEPAD: u8 = 0x04;
 pub const MSG_KEYBOARD_BATCH: u8 = 0x05;
 pub const KEYBOARD_BATCH_MAX: usize = 64;
-pub const MSG_GAMEPAD: u8 = 0x04;
 
 pub const KB_EVENT_DOWN: u8 = 0x00;
 pub const KB_EVENT_UP: u8 = 0x01;
@@ -232,12 +232,10 @@ fn parse_keyboard_batch_message(data: &[u8]) -> Option<HidChannelEvent> {
 }
 
 fn parse_gamepad_message(data: &[u8]) -> Option<HidChannelEvent> {
-    if data.len() != 10 {
+    let Ok(bytes) = data.try_into() else {
         warn!("Invalid gamepad message length: {} bytes", data.len());
         return None;
-    }
-    let mut bytes = [0u8; 10];
-    bytes.copy_from_slice(&data[..10]);
+    };
     Some(HidChannelEvent::Gamepad(GamepadReport { bytes }))
 }
 

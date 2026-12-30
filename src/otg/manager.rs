@@ -8,7 +8,7 @@ use super::configfs::{
     DEFAULT_USB_VENDOR_ID, USB_BCD_USB,
 };
 use super::function::GadgetFunction;
-use super::hid::HidFunction;
+use super::hid::{ConsumerGamepadMode, HidFunction};
 use super::msd::{MsdFunction, MsdInquiryStrings};
 use super::network::NetworkFunction;
 use crate::config::{OtgNetworkConfig, OtgNetworkDriverMode};
@@ -126,24 +126,8 @@ impl OtgGadgetManager {
         Ok(device_path)
     }
 
-    pub fn add_consumer_control(&mut self) -> Result<PathBuf> {
-        let func = HidFunction::consumer_control(self.hid_instance);
-        let device_path = func.device_path();
-        self.add_function(Box::new(func))?;
-        self.hid_instance += 1;
-        Ok(device_path)
-    }
-
-    pub fn add_gamepad(&mut self) -> Result<PathBuf> {
-        let func = HidFunction::gamepad(self.hid_instance);
-        let device_path = func.device_path();
-        self.add_function(Box::new(func))?;
-        self.hid_instance += 1;
-        Ok(device_path)
-    }
-
-    pub fn add_consumer_gamepad(&mut self) -> Result<PathBuf> {
-        let func = HidFunction::gamepad_consumer(self.hid_instance);
+    pub fn add_consumer_gamepad(&mut self, mode: ConsumerGamepadMode) -> Result<PathBuf> {
+        let func = HidFunction::consumer_gamepad(self.hid_instance, mode);
         let device_path = func.device_path();
         self.add_function(Box::new(func))?;
         self.hid_instance += 1;
