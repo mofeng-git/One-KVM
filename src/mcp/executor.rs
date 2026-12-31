@@ -1,5 +1,6 @@
 use super::actions::{self, PreparedActions};
 use super::hardware::{HardwareCommand, McpHardware};
+use super::screenshot::{self, ScreenshotParams};
 use crate::{
     config::ConfigStore,
     hid::HidController,
@@ -15,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 
 pub(super) enum Command {
     Status,
-    Screenshot(Option<u8>),
+    Screenshot(ScreenshotParams),
     Actions(PreparedActions, bool),
     Hardware(HardwareCommand),
 }
@@ -94,13 +95,7 @@ impl McpService {
                                 false,
                             )
                         }
-                        Command::Screenshot(quality) => match video.capture_snapshot(quality).await
-                        {
-                            Ok(snapshot) => {
-                                with_snapshot(output(json!({"success": true}), false), snapshot)
-                            }
-                            Err(error) => failure("screenshot_failed", &error.to_string(), 0),
-                        },
+                        Command::Screenshot(params) => screenshot_result(&video, params).await,
                         Command::Actions(prepared, screenshot) => {
                             run_actions(&hid, &video, prepared, screenshot).await
                         }
@@ -220,18 +215,50 @@ fn refresh_text(result: &mut CallToolResult) {
         result.content[0] = ContentBlock::text(value.to_string());
     }
 }
-fn with_snapshot(mut result: CallToolResult, snapshot: Snapshot) -> CallToolResult {
+async fn screenshot_result(video: &VideoStreamManager, params: ScreenshotParams) -> CallToolResult {
+    let scale = params.max_width.is_some();
+    let snapshot = match video
+        .capture_snapshot(if scale { None } else { params.quality })
+        .await
+    {
+        Ok(snapshot) => snapshot,
+        Err(error) => return failure("screenshot_failed", &error.to_string(), 0),
+    };
+    if !scale {
+        return with_snapshot(output(json!({"success": true}), false), snapshot);
+    }
+    let age_ms = snapshot.age_ms;
+    let jpeg = snapshot.jpeg.clone();
+    let processed = tokio::task::spawn_blocking(move || screenshot::process(&jpeg, &params)).await;
+    match processed {
+        Ok(Ok(processed)) => with_jpeg(
+            output(json!({"success": true}), false),
+            &processed.jpeg,
+            json!({"width": processed.width, "height": processed.height, "age_ms": age_ms}),
+        ),
+        Ok(Err(message)) => failure("screenshot_failed", &message, 0),
+        Err(error) => failure(
+            "screenshot_failed",
+            &format!("Screenshot processing failed: {error}"),
+            0,
+        ),
+    }
+}
+fn with_snapshot(result: CallToolResult, snapshot: Snapshot) -> CallToolResult {
+    with_jpeg(
+        result,
+        &snapshot.jpeg,
+        json!({"width": snapshot.width, "height": snapshot.height, "age_ms": snapshot.age_ms}),
+    )
+}
+fn with_jpeg(mut result: CallToolResult, jpeg: &[u8], metadata: Value) -> CallToolResult {
     if let Some(Value::Object(value)) = result.structured_content.as_mut() {
-        value.insert(
-            "screenshot".into(),
-            json!({"width": snapshot.width, "height": snapshot.height, "age_ms": snapshot.age_ms}),
-        );
+        value.insert("screenshot".into(), metadata);
     }
     refresh_text(&mut result);
-    result.content.push(ContentBlock::image(
-        STANDARD.encode(snapshot.jpeg),
-        "image/jpeg",
-    ));
+    result
+        .content
+        .push(ContentBlock::image(STANDARD.encode(jpeg), "image/jpeg"));
     result
 }
 

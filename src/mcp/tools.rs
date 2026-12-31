@@ -2,6 +2,7 @@ use super::{
     actions::{self, Action},
     executor::{failure, Command},
     hardware::{valid_image_id, HardwareCommand, PowerAction},
+    screenshot::ScreenshotParams,
     McpService,
 };
 use rmcp::{
@@ -13,12 +14,6 @@ use rmcp::{
 use serde::Deserialize;
 use std::sync::Arc;
 
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ScreenshotParams {
-    /// Optional JPEG quality, 1 to 100. Native width and height are always preserved.
-    pub quality: Option<u8>,
-}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActionsParams {
@@ -102,13 +97,13 @@ impl McpTools {
 
     #[tool(
         name = "one_kvm_screenshot",
-        description = "Capture a fresh JPEG at the current source resolution, without resizing or cropping. No browser is needed. Coordinates for pointer actions are normalized to [0,1] over this whole image."
+        description = "Capture a fresh JPEG. Optional max_width (1-8192) downscales proportionally without upscaling; quality is 1-100. No browser is needed. Coordinates for pointer actions are normalized to [0,1] over the image."
     )]
     async fn screenshot(&self, Parameters(params): Parameters<ScreenshotParams>) -> CallToolResult {
-        if params.quality.is_some_and(|q| !(1..=100).contains(&q)) {
-            return failure("invalid_arguments", "quality must be between 1 and 100", 0);
+        if let Err(message) = params.validate() {
+            return failure("invalid_arguments", &message, 0);
         }
-        self.service.call(Command::Screenshot(params.quality)).await
+        self.service.call(Command::Screenshot(params)).await
     }
 
     #[tool(
@@ -280,16 +275,32 @@ impl ServerHandler for McpTools {
 mod tests {
     use super::*;
     #[test]
-    fn screenshot_accepts_native_resolution_only() {
+    fn screenshot_accepts_optional_max_width_only() {
         assert!(serde_json::from_value::<ScreenshotParams>(serde_json::json!({})).is_ok());
+        assert!(serde_json::from_value::<ScreenshotParams>(
+            serde_json::json!({"max_width": 1280, "quality": 85})
+        )
+        .is_ok());
         assert!(
-            serde_json::from_value::<ScreenshotParams>(serde_json::json!({"max_width": 1920}))
+            serde_json::from_value::<ScreenshotParams>(serde_json::json!({"max_height": 720}))
                 .is_err()
         );
         assert!(serde_json::from_value::<ScreenshotParams>(
-            serde_json::json!({"max_height": 1080})
+            serde_json::json!({"region": {"x": 0.0, "y": 0.0, "width": 0.5, "height": 0.5}})
         )
         .is_err());
+        assert!(
+            serde_json::from_value::<ScreenshotParams>(serde_json::json!({"max_width": 0}))
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+        assert!(
+            serde_json::from_value::<ScreenshotParams>(serde_json::json!({"max_width": 8193}))
+                .unwrap()
+                .validate()
+                .is_err()
+        );
         assert!(serde_json::from_value::<ActionsParams>(
             serde_json::json!({"actions": [{"type": "wait", "ms": 1}], "control_id": "unneeded"})
         )
