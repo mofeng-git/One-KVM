@@ -259,6 +259,45 @@ mod http_tests {
             assert!(screenshot["inputSchema"]["properties"].get(field).is_none());
         }
         assert_eq!(screenshot["inputSchema"]["additionalProperties"], false);
+        let actions_tool = tools
+            .iter()
+            .find(|t| t["name"] == "one_kvm_execute_actions")
+            .unwrap();
+        let action_variants = actions_tool["inputSchema"]["$defs"]["Action"]["oneOf"]
+            .as_array()
+            .unwrap();
+        for kind in [
+            "click",
+            "double_click",
+            "move",
+            "drag",
+            "scroll",
+            "type",
+            "keypress",
+            "wait",
+        ] {
+            assert!(
+                action_variants
+                    .iter()
+                    .any(|variant| variant["properties"]["type"]["const"] == kind),
+                "missing action {kind}"
+            );
+        }
+        for kind in [
+            "triple_click",
+            "mouse_down",
+            "mouse_up",
+            "key_down",
+            "key_up",
+            "release_all",
+        ] {
+            assert!(!action_variants
+                .iter()
+                .any(|variant| variant["properties"]["type"]["const"] == kind));
+        }
+        assert!(actions_tool["inputSchema"]["properties"]
+            .get("coordinate_space")
+            .is_none());
         let status: Value = rpc(
             "tools/call",
             json!({"name":"one_kvm_get_status", "arguments":{}}),
@@ -275,6 +314,7 @@ mod http_tests {
             status["result"]["structuredContent"]["atx"]["power_status"],
             "unknown"
         );
+        assert!(status["result"]["structuredContent"].get("held").is_none());
         let power: Value = rpc(
             "tools/call",
             json!({"name":"one_kvm_power", "arguments":{"action":"press_short"}}),
