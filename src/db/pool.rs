@@ -202,7 +202,10 @@ mod tests {
                 .fetch_all(db.pool())
                 .await
                 .unwrap();
-        assert_eq!(versions, [1, 2, 3, 4]);
+        assert_eq!(
+            versions,
+            (1..=SCHEMA_MIGRATIONS.len() as i64).collect::<Vec<_>>()
+        );
         let available: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM wol_devices")
             .fetch_one(db.pool())
             .await
