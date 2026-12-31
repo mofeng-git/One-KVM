@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Monitor, Pencil, Plus, Send } from 'lucide-vue-next'
+import { Monitor, Pencil, Plus, Save, Send } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -19,6 +19,7 @@ const {
 const wolMacAddress = ref('')
 const normalizedMac = computed(() => normalizeMac(wolMacAddress.value))
 const selectedDevice = computed(() => named.value.get(normalizedMac.value ?? ''))
+const editLabel = computed(() => t(selectedDevice.value ? 'atx.editAlias' : 'atx.saveDevice'))
 const editor = ref<{ mac: string; exists: boolean } | null>(null)
 const aliasDraft = ref('')
 const aliasError = ref('')
@@ -101,17 +102,31 @@ async function changeAlias(remove: boolean) {
   <div class="space-y-2.5" @keydown.esc="handleWolEscape">
     <div class="space-y-2">
       <Label :for="macId" class="text-xs">{{ t('atx.macAddress') }}</Label>
-      <div class="flex gap-2">
+      <div class="flex items-center gap-1.5">
         <Input
           :id="macId"
           v-model="wolMacAddress"
           placeholder="AA:BB:CC:DD:EE:FF"
-          class="h-8 min-w-0 text-xs font-mono"
+          size="sm"
+          class="min-w-0 flex-1 px-2 font-mono text-xs md:text-xs"
           @keydown.enter="sendOnEnter"
         />
         <Button
-          size="sm"
-          class="h-8 px-3"
+          v-if="deviceState !== 'unsupported' && !selectedDevice?.targetId"
+          type="button"
+          variant="outline"
+          size="icon-sm"
+          :aria-label="editLabel"
+          :title="editLabel"
+          :disabled="!normalizedMac || !canEdit"
+          @click="normalizedMac && editAlias(normalizedMac, $event)"
+        >
+          <Pencil v-if="selectedDevice" class="size-3.5" />
+          <Save v-else class="size-3.5" />
+        </Button>
+        <Button
+          type="button"
+          size="icon-sm"
           :aria-label="t(sending ? 'atx.sendingWol' : 'atx.sendWol')"
           :title="t('atx.sendWol')"
           :aria-busy="sending"
@@ -127,19 +142,7 @@ async function changeAlias(remove: boolean) {
       <p v-if="selectedDevice" class="truncate text-xs text-muted-foreground" :title="selectedDevice.alias">
         {{ selectedDevice.alias }}
       </p>
-      <Button
-        v-if="deviceState !== 'unsupported' && !selectedDevice?.targetId"
-        variant="outline"
-        size="sm"
-        class="h-8 text-xs"
-        :disabled="!normalizedMac || !canEdit"
-        @click="normalizedMac && editAlias(normalizedMac, $event)"
-      >
-        <Pencil v-if="selectedDevice" class="size-3.5" />
-        <Plus v-else class="size-3.5" />
-        {{ t(selectedDevice ? 'atx.editAlias' : 'atx.saveDevice') }}
-      </Button>
-      <Button v-else-if="selectedDevice?.savedAlias" variant="outline" size="sm"
+      <Button v-if="selectedDevice?.savedAlias" variant="outline" size="sm"
         class="max-w-full text-xs" :disabled="!canEdit"
         @click="editAlias(selectedDevice.mac_address, $event)">
         <span class="truncate">{{ t('atx.removeSavedAlias', { alias: selectedDevice.savedAlias }) }}</span>
