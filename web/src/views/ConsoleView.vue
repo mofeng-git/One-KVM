@@ -3355,6 +3355,7 @@ onUnmounted(() => {
         :show-terminal="showTerminal"
 
         :show-paste-text="showPasteText"
+        :show-gamepad="isConsoleActive && configStore.hid?.backend === HidBackend.Otg && configStore.hid.otg_gamepad"
         :show-mic="microphoneTransferEnabled"
         :scale-mode="videoScaleMode"
         :source-size-available="sourceSizeAvailable"

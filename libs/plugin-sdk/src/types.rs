@@ -216,6 +216,32 @@ pub struct ConsumerEvent {
     pub usage: u16,
 }
 
+/// 10-byte HID gamepad input report:
+/// buttons (24 bits LE) + X/Y/Z/Rz axes (0..255) + Rx/Ry triggers (0..255)
+/// + hat switch/padding byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GamepadReport {
+    pub bytes: [u8; 10],
+}
+
+impl GamepadReport {
+    pub const fn neutral() -> Self {
+        Self {
+            bytes: [0, 0, 0, 128, 128, 128, 128, 0, 0, 8],
+        }
+    }
+
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::neutral()
+    }
+}
+
+impl Default for GamepadReport {
+    fn default() -> Self {
+        Self::neutral()
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct KeyboardReport {
     pub modifiers: u8,
