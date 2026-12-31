@@ -700,6 +700,12 @@ impl Streamer {
             .ok_or_else(|| AppError::VideoError("No video device configured".to_string()))?;
 
         let config = self.config.read().await.clone();
+        #[cfg(target_os = "linux")]
+        let usb_bulk_enabled =
+            crate::video::capture::usb_bulk::should_use(&device.path, config.format);
+        #[cfg(not(target_os = "linux"))]
+        let usb_bulk_enabled = false;
+        self.mjpeg_handler.set_live_active(usb_bulk_enabled);
         self.direct_stop.store(false, Ordering::SeqCst);
         self.direct_active.store(true, Ordering::SeqCst);
 
@@ -831,6 +837,168 @@ impl Streamer {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    fn run_usb_bulk_capture(self: Arc<Self>, device_path: PathBuf) {
+        use crate::video::capture::usb_bulk::{UsbBulkCapture, UsbBulkEvent};
+        const IDLE_STOP_DELAY_SECS: u64 = 5;
+
+        let handle = tokio::runtime::Handle::current();
+        let mut last_state = StreamerState::Streaming;
+        let mut set_state = |new_state: StreamerState| {
+            if new_state != last_state {
+                handle.block_on(async {
+                    *self.state.write().await = new_state;
+                    self.publish_event(self.current_state_event().await).await;
+                });
+                last_state = new_state;
+            }
+        };
+        let go_offline = || {
+            self.mjpeg_handler.set_live_active(false);
+            self.mjpeg_handler.set_offline();
+        };
+        let mut open_failures = 0u32;
+
+        'session: loop {
+            if self.direct_stop.load(Ordering::Relaxed) {
+                break 'session;
+            }
+            let config = handle.block_on(async { self.config.read().await.clone() });
+            let requested_resolution = config.resolution;
+            let requested_fps = config.fps;
+            let mut capture =
+                match UsbBulkCapture::open(&device_path, requested_resolution, requested_fps) {
+                    Ok(capture) => capture,
+                    Err(error) => {
+                        warn!("USB bulk capture open failed: {}", error);
+                        go_offline();
+                        set_state(StreamerState::Error);
+                        if self.direct_stop.load(Ordering::Relaxed) {
+                            break 'session;
+                        }
+                        open_failures = open_failures.saturating_add(1);
+                        if open_failures >= 20 {
+                            error!("USB bulk capture repeatedly failed to open; giving up");
+                            break 'session;
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                        continue 'session;
+                    }
+                };
+            open_failures = 0;
+            let resolution = capture.resolution();
+            let pixel_format = PixelFormat::Mjpeg;
+            self.mjpeg_handler.set_live_active(true);
+            self.mjpeg_handler.set_online();
+            set_state(StreamerState::Streaming);
+
+            let dp = device_path.display().to_string();
+            let fmt = pixel_format.to_string();
+            let w = resolution.width;
+            let h = resolution.height;
+            handle.block_on(async {
+                self.publish_event(SystemEvent::StreamConfigApplied {
+                    transition_id: None,
+                    device: dp,
+                    resolution: (w, h),
+                    format: fmt,
+                    fps: requested_fps,
+                })
+                .await;
+            });
+
+            let mut fps_frame_count: u64 = 0;
+            let mut last_fps_time = std::time::Instant::now();
+            let mut last_frame_time = std::time::Instant::now();
+            let mut idle_since: Option<std::time::Instant> = None;
+            let mut need_restart = false;
+
+            'capture: while !self.direct_stop.load(Ordering::Relaxed) {
+                let clients = self.mjpeg_handler.client_count();
+                if self.capture_keep_alive.is_idle(clients as usize) {
+                    if idle_since.is_none() {
+                        idle_since = Some(std::time::Instant::now());
+                    } else if idle_since
+                        .is_some_and(|since| since.elapsed().as_secs() >= IDLE_STOP_DELAY_SECS)
+                    {
+                        info!(
+                            "No active video consumers for {}s, stopping USB bulk capture",
+                            IDLE_STOP_DELAY_SECS
+                        );
+                        go_offline();
+                        set_state(StreamerState::Ready);
+                        break 'capture;
+                    }
+                } else {
+                    idle_since = None;
+                }
+
+                let event = match capture.next_event(Duration::from_millis(20)) {
+                    Ok(Some(event)) => event,
+                    Ok(None) => {
+                        if last_frame_time.elapsed() > Duration::from_secs(2) {
+                            warn!("USB bulk capture timed out waiting for frames");
+                            go_offline();
+                            set_state(StreamerState::NoSignal);
+                            need_restart = true;
+                            break 'capture;
+                        }
+                        continue 'capture;
+                    }
+                    Err(error) => {
+                        warn!("USB bulk capture read failed: {}", error);
+                        go_offline();
+                        set_state(StreamerState::DeviceLost);
+                        need_restart = true;
+                        break 'capture;
+                    }
+                };
+
+                match event {
+                    UsbBulkEvent::FrameStart { sequence } => {
+                        self.mjpeg_handler.begin_live_frame(sequence);
+                    }
+                    UsbBulkEvent::Chunk { sequence, data } => {
+                        self.mjpeg_handler.push_live_chunk(sequence, data);
+                    }
+                    UsbBulkEvent::FrameComplete { sequence, jpeg } => {
+                        last_frame_time = std::time::Instant::now();
+                        let frame =
+                            VideoFrame::from_vec(jpeg, resolution, pixel_format, 0, sequence);
+                        self.snapshot_slot.publish(&frame);
+                        self.mjpeg_handler.finish_live_frame(frame);
+                        fps_frame_count += 1;
+                        let elapsed = last_fps_time.elapsed();
+                        if elapsed >= std::time::Duration::from_secs(1) {
+                            let current_fps = fps_frame_count as f32 / elapsed.as_secs_f32();
+                            fps_frame_count = 0;
+                            last_fps_time = std::time::Instant::now();
+                            self.current_fps
+                                .store((current_fps * 100.0) as u32, Ordering::Relaxed);
+                        }
+                    }
+                    UsbBulkEvent::FrameAborted { sequence } => {
+                        self.mjpeg_handler.abort_live_frame(sequence);
+                    }
+                }
+            }
+
+            drop(capture);
+            self.mjpeg_handler.set_live_active(false);
+            if self.direct_stop.load(Ordering::Relaxed) {
+                break 'session;
+            }
+            if !need_restart {
+                break 'session;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+
+        self.mjpeg_handler.set_live_active(false);
+        self.direct_active.store(false, Ordering::SeqCst);
+        self.current_fps.store(0, Ordering::Relaxed);
+    }
+
     /// Direct capture loop for MJPEG mode.
     ///
     /// The outer `'session` loop allows "soft restarts": when no signal has been
@@ -839,6 +1007,11 @@ impl Streamer {
     /// DeviceLost recovery path.  This handles the common CSI/HDMI-bridge case where
     /// the source switches resolution and the driver requires a new `s_fmt` call.
     fn run_direct_capture(self: Arc<Self>, device_path: PathBuf, _initial_config: StreamerConfig) {
+        #[cfg(target_os = "linux")]
+        if crate::video::capture::usb_bulk::should_use(&device_path, _initial_config.format) {
+            self.run_usb_bulk_capture(device_path);
+            return;
+        }
         const MAX_RETRIES: u32 = 5;
         const RETRY_DELAY_MS: u64 = 200;
         const IDLE_STOP_DELAY_SECS: u64 = 5;
