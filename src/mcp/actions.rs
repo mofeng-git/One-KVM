@@ -71,7 +71,7 @@ pub enum Action {
         text: String,
     },
     Keypress {
-        /// Modifiers (ctrl, shift, alt, meta) plus one key: a-z, 0-9, enter, esc, tab, space, backspace, delete, arrows, home/end, pageup/pagedown, f1-f12.
+        /// Modifiers (ctrl, shift, alt, meta) plus one key: letters, digits, f1-f24, numpad, punctuation, or named keys (enter, esc, tab, arrows, etc.).
         keys: Vec<String>,
         #[serde(default = "default_hold")]
         hold_ms: u64,
@@ -119,14 +119,16 @@ fn key_steps(out: &mut Vec<Step>, key: CanonicalKey, modifiers: KeyboardModifier
 }
 fn parse_modifier(name: &str) -> Option<CanonicalKey> {
     match name.trim().to_lowercase().as_str() {
-        "ctrl" | "control" | "controlleft" => Some(CanonicalKey::ControlLeft),
+        "ctrl" | "control" | "controlleft" | "ctrlleft" => Some(CanonicalKey::ControlLeft),
         "shift" | "shiftleft" => Some(CanonicalKey::ShiftLeft),
-        "alt" | "altleft" => Some(CanonicalKey::AltLeft),
-        "meta" | "win" | "cmd" | "super" | "metaleft" => Some(CanonicalKey::MetaLeft),
-        "controlright" => Some(CanonicalKey::ControlRight),
+        "alt" | "altleft" | "option" => Some(CanonicalKey::AltLeft),
+        "meta" | "win" | "cmd" | "super" | "command" | "metaleft" | "winleft" => {
+            Some(CanonicalKey::MetaLeft)
+        }
+        "controlright" | "ctrlright" => Some(CanonicalKey::ControlRight),
         "shiftright" => Some(CanonicalKey::ShiftRight),
-        "altright" | "altgr" => Some(CanonicalKey::AltRight),
-        "metaright" => Some(CanonicalKey::MetaRight),
+        "altright" | "altgr" | "optionright" => Some(CanonicalKey::AltRight),
+        "metaright" | "commandright" | "winright" => Some(CanonicalKey::MetaRight),
         _ => None,
     }
 }
@@ -474,6 +476,42 @@ mod tests {
             },
         ] {
             assert!(prepare(vec![action]).is_err());
+        }
+    }
+
+    #[test]
+    fn accepts_extended_key_names() {
+        for name in [
+            "f13",
+            "f24",
+            "numlock",
+            "num5",
+            "numpadadd",
+            "decimal",
+            "divide",
+            "multiply",
+            "subtract",
+            "scrolllock",
+            "pause",
+            "apps",
+            "intlbackslash",
+            "leftbracket",
+            "quote",
+            "backtick",
+            "pgup",
+            "pgdn",
+            "prtsc",
+            "ctrlleft",
+            "winright",
+        ] {
+            assert!(
+                prepare(vec![Action::Keypress {
+                    keys: vec![name.into()],
+                    hold_ms: 20,
+                }])
+                .is_ok(),
+                "{name}"
+            );
         }
     }
 }
