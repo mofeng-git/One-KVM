@@ -30,6 +30,7 @@ export interface HidConsumerEvent {
 export const MSG_KEYBOARD = 0x01
 export const MSG_MOUSE = 0x02
 export const MSG_CONSUMER = 0x03
+export const MSG_GAMEPAD = 0x04
 export const MSG_KEYBOARD_BATCH = 0x05
 
 export interface HidKeyboardBatchStroke {
@@ -85,6 +86,18 @@ export function encodeKeyboardBatch(strokes: HidKeyboardBatchStroke[]): ArrayBuf
     view.setUint8(offset + 2, (stroke.modifier ?? 0) & 0xff)
     offset += 3
   }
+  return buffer
+}
+
+/** Encode a 10-byte HID gamepad report to binary format (11 bytes) */
+export function encodeGamepadReport(report: Uint8Array): ArrayBuffer {
+  if (report.length !== 10) {
+    throw new Error('Gamepad report must be 10 bytes')
+  }
+  const buffer = new ArrayBuffer(11)
+  const bytes = new Uint8Array(buffer)
+  bytes[0] = MSG_GAMEPAD
+  bytes.set(report, 1)
   return buffer
 }
 

@@ -5,6 +5,7 @@
 //!   - 0x01: Keyboard event
 //!   - 0x02: Mouse event
 //!   - 0x03: Consumer control event (multimedia keys)
+//!   - 0x04: Gamepad (10 bytes)
 //!   - 0x05: Keyboard batch (count followed by 3-byte keyboard events)
 //! - Remaining bytes: Event data
 //!
@@ -34,10 +35,13 @@
 //!
 //! Consumer control event (type 0x03):
 //! - Bytes 1-2: Usage code (u16 LE)
+//!
+//! Gamepad event (type 0x04):
+//! - Bytes 1-10: 10-byte HID gamepad report
 
 use tracing::warn;
 
-use super::types::ConsumerEvent;
+use super::types::{ConsumerEvent, GamepadReport};
 use super::{
     CanonicalKey, KeyEventType, KeyboardEvent, KeyboardModifiers, MouseButton, MouseEvent,
     MouseEventType,
@@ -46,6 +50,7 @@ use super::{
 pub const MSG_KEYBOARD: u8 = 0x01;
 pub const MSG_MOUSE: u8 = 0x02;
 pub const MSG_CONSUMER: u8 = 0x03;
+pub const MSG_GAMEPAD: u8 = 0x04;
 pub const MSG_KEYBOARD_BATCH: u8 = 0x05;
 pub const KEYBOARD_BATCH_MAX: usize = 64;
 
@@ -64,6 +69,7 @@ pub enum HidChannelEvent {
     Mouse(MouseEvent),
     Consumer(ConsumerEvent),
     KeyboardBatch(Vec<KeyboardEvent>),
+    Gamepad(GamepadReport),
 }
 
 pub fn parse_hid_message(data: &[u8]) -> Option<HidChannelEvent> {
@@ -79,6 +85,7 @@ pub fn parse_hid_message(data: &[u8]) -> Option<HidChannelEvent> {
         MSG_MOUSE => parse_mouse_message(&data[1..]),
         MSG_CONSUMER => parse_consumer_message(&data[1..]),
         MSG_KEYBOARD_BATCH => parse_keyboard_batch_message(&data[1..]),
+        MSG_GAMEPAD => parse_gamepad_message(&data[1..]),
         _ => {
             warn!("Unknown HID message type: 0x{:02X}", msg_type);
             None
@@ -209,7 +216,10 @@ fn parse_keyboard_batch_message(data: &[u8]) -> Option<HidChannelEvent> {
             }
         };
         let Some(key) = CanonicalKey::from_hid_usage(data[offset + 1]) else {
-            warn!("Unknown keyboard batch key code: 0x{:02X}", data[offset + 1]);
+            warn!(
+                "Unknown keyboard batch key code: 0x{:02X}",
+                data[offset + 1]
+            );
             return None;
         };
         events.push(KeyboardEvent {
@@ -221,6 +231,13 @@ fn parse_keyboard_batch_message(data: &[u8]) -> Option<HidChannelEvent> {
     Some(HidChannelEvent::KeyboardBatch(events))
 }
 
+fn parse_gamepad_message(data: &[u8]) -> Option<HidChannelEvent> {
+    let Ok(bytes) = data.try_into() else {
+        warn!("Invalid gamepad message length: {} bytes", data.len());
+        return None;
+    };
+    Some(HidChannelEvent::Gamepad(GamepadReport { bytes }))
+}
 
 pub fn encode_keyboard_event(event: &KeyboardEvent) -> Vec<u8> {
     let event_type = match event.event_type {
@@ -264,6 +281,16 @@ mod tests {
         extra[1] = 1;
         assert!(parse_hid_message(&extra).is_none());
         assert!(parse_hid_message(&[MSG_KEYBOARD_BATCH, 0]).is_none());
+    }
+
+    #[test]
+    fn gamepad_length_and_neutral() {
+        let bytes = [&[MSG_GAMEPAD][..], &GamepadReport::neutral().bytes].concat();
+        assert!(
+            matches!(parse_hid_message(&bytes), Some(HidChannelEvent::Gamepad(g)) if g.is_neutral())
+        );
+        assert!(parse_hid_message(&bytes[..10]).is_none());
+        assert!(parse_hid_message(&[MSG_GAMEPAD; 12]).is_none());
     }
 
     #[test]

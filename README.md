@@ -77,6 +77,12 @@ Windows and macOS hex input supports the Basic Multilingual Plane only. The dial
 > - **Kernel requirements.** See [One-KVM-OS](https://github.com/mofeng-git/One-KVM-OS) for kernel configuration and patches. USB Gadget requires `CONFIG_USB_GADGET`, `CONFIG_USB_CONFIGFS` and the relevant functions (`F_HID`, `F_MASS_STORAGE`, `F_UAC1/UAC2` or `F_NCM/ECM/RNDIS`). Set the USB controller to peripheral or dual-role mode in the device tree. HID remote wakeup and reliable unbinding and rebinding require the PiKVM `f_hid` and DWC2 patches (`1001`–`1003`). Virtual media uses the mass storage patches (`2001`, `2002`) for virtual CD-ROM support and separate SCSI inquiry strings for flash drives and CD-ROMs. USB audio requires the `u_audio` patch (`6001`) to fix initialization during suspend. Amlogic requires the complete Linux 6.12 patch series in `vendor/meson-codec`, VDEC/HCODEC device tree nodes, `CONFIG_VIDEO_MESON_VENC`, `CONFIG_VIDEO_MESON_VDEC`, CMA and codec firmware. These enable H.264 encoding on the S805, S905 and S912, HEVC encoding on the S912/GXM, and MJPEG decoding on the S805. Rockchip requires a BSP kernel with MPP support and enabled MPP nodes in the board's device tree.
 > - **USB OTG.** Keyboard and mouse input, virtual media, USB microphone forwarding and USB network sharing require Linux USB Gadget, configfs and a USB device controller (UDC). Most AMD64 machines lack a UDC. On ARM devices running OpenWrt, install the USB Gadget kernel modules for the features you plan to use.
 
+### Gamepad forwarding
+
+With the OTG HID driver selected, enable **Gamepad** under **System → HID** and save. The gamepad is off by default. When multimedia keys and the gamepad are both enabled, they share one USB interface. Keyboard and mouse interfaces stay unchanged. Saving reconnects USB devices. If the target has trouble recognizing them, turn off **Gamepad** and save to restore the previous layout.
+
+Open the console over HTTPS. Connect a controller to the device running the browser, press a controller button, then choose **Gamepad → Start forwarding** in the toolbar. Keep the panel open while playing. Closing it, switching to another browser tab or unplugging the controller stops forwarding and releases input.
+
 ## Building from source
 
 To run One-KVM without compiling it, download a package from [GitHub Releases](https://github.com/mofeng-git/One-KVM/releases) or use the Docker image above.

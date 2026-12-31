@@ -103,6 +103,12 @@ pub trait HidBackend: Send + Sync {
         ))
     }
 
+    async fn send_gamepad(&self, _report: super::types::GamepadReport) -> Result<()> {
+        Err(crate::error::AppError::BadRequest(
+            "Gamepad is only supported by the OTG HID backend".to_string(),
+        ))
+    }
+
     async fn apply_ch9329_descriptor(
         &self,
         _descriptor: &Ch9329DescriptorConfig,
