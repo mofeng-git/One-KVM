@@ -366,13 +366,17 @@ impl MjpegStreamHandler {
 
     pub fn finish_live_frame(&self, frame: VideoFrame) {
         let sequence = frame.sequence;
-        self.update_frame(frame);
+        // Notify live HTTP clients before updating the shared frame slot.  The
+        // multipart trailer is what lets browsers commit the image; duplicate
+        // frame detection and hashing in update_frame must not sit in front of
+        // that display path.
         if self.is_live_active() {
             let _ = self.live_tx.send(LiveFrameEvent::End {
                 sequence,
                 valid: true,
             });
         }
+        self.update_frame(frame);
     }
 
     pub fn abort_live_frame(&self, sequence: u64) {
