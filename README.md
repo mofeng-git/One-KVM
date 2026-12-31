@@ -48,12 +48,6 @@ Open `http://<device-ip>:8080` in your browser. If you installed One-KVM from th
 
 If the capture card appears after startup, One-KVM retries every three seconds. When a card is selected, it waits for that card and uses the configured format, resolution and frame rate. In multi-target mode, assign a capture card to each computer.
 
-### Wake-on-LAN
-
-Open the power panel in the console. Wake-on-LAN works even when ATX is disabled. Enter a MAC address or select a recent one, then choose **Save device** and enter a name. Each One-KVM stores up to 50 names shared across browsers. Removing a saved device keeps its wake history.
-
-Select a name to fill in the MAC address, or use the send icon next to it to send a wake packet immediately. If the MAC matches a configured computer, its name and wake interface take precedence. Edit those settings in the computer settings panel.
-
 ### Paste Unicode text
 
 In the paste dialog, select the operating system of the computer you control. Try a few characters in a blank text editor first. If the input method is unavailable, keystrokes may trigger application shortcuts.
