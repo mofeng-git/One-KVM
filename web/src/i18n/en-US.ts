@@ -1094,7 +1094,6 @@ export default {
     otgFunctionMouseAbsolute: 'Absolute Positioning Mouse',
     otgFunctionConsumer: 'Consumer Control Keyboard',
     otgFunctionGamepad: 'Gamepad',
-    otgGamepadHint: 'Shares a USB interface with multimedia keys. Save to enable forwarding in the console.',
     otgFunctionMsd: 'Mass Storage (MSD)',
     otgProfileWarning: 'Saving reconnects the USB device; unsupported combinations show an error and restore the previous configuration',
     otgFunctionMinWarning: 'Enable at least one HID function before saving',

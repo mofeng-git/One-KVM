@@ -1660,7 +1660,6 @@ watch(targetId, () => {
                         <div class="flex items-center justify-between gap-4">
                           <div>
                             <Label for="otg-gamepad">{{ t('settings.otgFunctionGamepad') }}</Label>
-                            <p class="mt-1 text-xs text-muted-foreground">{{ t('settings.otgGamepadHint') }}</p>
                           </div>
                           <Switch id="otg-gamepad" v-model="config.hid_otg_gamepad" />
                         </div>

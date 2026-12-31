@@ -1093,7 +1093,6 @@ export default {
     otgFunctionMouseAbsolute: '绝对定位鼠标',
     otgFunctionConsumer: '多媒体键盘',
     otgFunctionGamepad: '游戏手柄',
-    otgGamepadHint: '与多媒体键盘共用 USB 接口。保存后可在控制台转发手柄输入。',
     otgFunctionMsd: '虚拟媒体（MSD）',
     otgProfileWarning: '保存后 USB 设备会重新连接；若控制器不支持当前组合，将显示失败并恢复原配置',
     otgFunctionMinWarning: '请至少启用一个 HID 功能后再保存',
