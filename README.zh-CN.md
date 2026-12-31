@@ -77,12 +77,6 @@ Windows 和 macOS 的十六进制输入仅支持基本多文种平面。对话�
 > - **内核特性**：参考 [One-KVM-OS](https://github.com/mofeng-git/One-KVM-OS)，USB OTG 的 HID / 虚拟媒体 / UAC / 网络共享需内核启用 `CONFIG_USB_GADGET`、`CONFIG_USB_CONFIGFS` 及对应 `F_HID`、`F_MASS_STORAGE`、`F_UAC1/UAC2`、`F_NCM/ECM/RNDIS`，并在 DTS 中将 USB 控制器设为 peripheral / dual-role；HID 远程唤醒及解绑重绑稳定性需 PiKVM 的 `f_hid` / DWC2 补丁（`1001`–`1003`），虚拟光驱及分别为 flash / CD-ROM 设置 inquiry 字符串需 MSD 补丁（`2001`、`2002`），UAC 挂起初始化问题需 `u_audio` 补丁（`6001`）；晶晨硬件编解码需应用 `vendor/meson-codec` 的完整 Linux 6.12 补丁系列、VDEC/HCODEC 设备树、`CONFIG_VIDEO_MESON_VENC` / `CONFIG_VIDEO_MESON_VDEC`、CMA 与编解码固件，才能实现 S805/S905/S912 的 H.264 硬编（S912/GXM 另支持 HEVC）及 S805 的 MJPEG 硬解；瑞芯微 RKMPP 依赖 BSP 内核与板级 DTS 启用 MPP 节点。
 > - **OTG 相关功能**：OTG HID、虚拟媒体、UAC 麦克风和 USB 网络共享依赖 Linux USB Gadget / configfs 与可用的 UDC；AMD64 平台通常没有 USB Device（OTG）控制器，因此不支持上述 OTG 功能；OpenWrt ARM 平台需要额外安装对应的 USB Gadget 内核模块。
 
-### 游戏手柄转发
-
-使用 OTG HID 驱动时，在 **系统 → HID** 中开启 **游戏手柄** 并保存。手柄默认关闭。和多媒体键盘同时开启时，两者自动共用一个 USB 接口，键盘和鼠标的接口保持不变。保存时 USB 设备会重新连接。若被控机识别异常，关闭游戏手柄并保存即可恢复原布局。
-
-通过 HTTPS 打开控制台，将手柄连接到运行浏览器的设备，按一下手柄按键，再从工具栏的 **游戏手柄** 中选择 **开始转发**。转发期间请保持面板打开。关闭面板、切换到其他标签页或拔下手柄都会停止转发并释放输入。
-
 ## 从源码构建
 
 如果只想运行 One-KVM，可以直接下载 [Releases](https://github.com/mofeng-git/One-KVM/releases) 里的安装包，或使用上面的 Docker 镜像。
