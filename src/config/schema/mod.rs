@@ -31,6 +31,9 @@ pub struct AppConfig {
     pub initialized: bool,
     pub auth: AuthConfig,
     pub video: VideoConfig,
+    #[typeshare(skip)]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub capture_profiles: std::collections::BTreeMap<String, CaptureProfile>,
     pub hid: HidConfig,
     pub otg_network: OtgNetworkConfig,
     pub msd: MsdConfig,

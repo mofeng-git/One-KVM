@@ -1,5 +1,17 @@
 import { settingsUiEn } from './settings-ui'
 export default {
+  captureCard: {
+    title: 'Advanced device settings', boost: 'Performance',
+    warning: 'Experimental feature',
+    standard: 'Standard', enhanced: 'Boost', extreme: 'Max',
+    quality: 'JPEG quality', factory: 'Factory',
+    usb2: "USB 2.0 adjusts output timing only for 1080p{'@'}50fps MJPEG capture.",
+    supported: 'Supported capture cards: MS2109, MS2131',
+    boostHint: 'Only supported on specific capture cards running at USB 2.0 speed. When enabled, frame rate is improved by adjusting capture card timing and related parameters.',
+    scope: "Performance settings apply only to 1080p{'@'}30fps MJPEG capture.",
+    unsaved: 'Unsaved', idle: 'Inactive', pending: 'Applying', applied: 'Active',
+    saved: 'Advanced device settings saved',
+  },
   pxe: {
     proxy: 'An existing DHCP server must assign addresses. If a PC gets no address, check that the router and client share a broadcast domain.',
     isoOnly: 'Choose an ISO file.',
@@ -1072,6 +1084,8 @@ export default {
     featureVisibilityDesc: 'Control which feature entry points are shown on the console page',
     pasteText: 'Paste Text',
     captureActivity: 'Capture Activity',
+    usbLowLatency: 'Low-latency USB video capture',
+    usbLowLatencyHint: 'Stream MJPEG data via libusb as it arrives to reduce video latency in the browser. Applies to all compatible cards. Switching briefly interrupts video.',
     keepCaptureAlive: 'Keep capture active after closing the browser',
     selectDevice: 'Select device...',
     videoFormat: 'Video Format',

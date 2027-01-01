@@ -5,6 +5,8 @@ use std::io;
 
 pub(crate) mod runtime;
 pub(crate) mod status;
+#[cfg(target_os = "linux")]
+pub(crate) mod usb_bulk;
 
 pub const DEFAULT_CAPTURE_BUFFER_COUNT: u32 = 4;
 

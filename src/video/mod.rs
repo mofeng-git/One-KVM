@@ -3,6 +3,8 @@
 //! This module provides V4L2 video capture, encoding, and streaming functionality.
 
 pub mod capture;
+#[cfg(target_os = "linux")]
+pub(crate) mod ms21xx;
 pub mod capture_keep_alive;
 pub mod codec;
 pub mod codec_constraints;

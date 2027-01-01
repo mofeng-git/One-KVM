@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { VideoDevice } from '@/api'
+import CaptureDeviceSettings from '@/components/CaptureDeviceSettings.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useConfirmDialog, useTimeoutFn } from '@vueuse/core'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
@@ -6,7 +8,7 @@ import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import {
   ArrowLeft, ArrowRightLeft, AudioLines, Check, ChevronRight, Keyboard, Loader2, Monitor,
-  Pencil, Power, RadioTower, Save, X,
+  Pencil, Power, RadioTower, Save, Settings, X,
 } from 'lucide-vue-next'
 import { atxConfigApi, configApi, type DeviceList } from '@/api'
 import type {
@@ -40,6 +42,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 const props = defineProps<{ targetId: string }>()
 defineEmits<{ back: [] }>()
 const { t } = useI18n()
+const settingsFor = ref<VideoDevice | null>(null)
 const targets = useTargetsStore()
 const systemStore = useSystemStore()
 const configStore = useConfigStore()
@@ -449,7 +452,13 @@ async function wake() {
       <CardContent>
         <TabsContent value="video" class="space-y-4">
           <div class="settings-field space-y-2">
-            <Label :for="`target-${targetId}-video`">{{ t('targets.videoDevice') }}</Label>
+            <div class="flex items-center justify-between">
+              <Label :for="`target-${targetId}-video`">{{ t('targets.videoDevice') }}</Label>
+              <Button v-if="selectedDevice?.tuning_model" variant="ghost" size="icon-sm"
+                :title="t('captureCard.title')" :aria-label="t('captureCard.title')" @click="settingsFor = selectedDevice">
+                <Settings />
+              </Button>
+            </div>
             <Select v-model="video.device.value" :disabled="!videoDevices.length">
               <SelectTrigger :id="`target-${targetId}-video`" class="w-full">
                 <SelectValue :placeholder="devices && !videoDevices.length ? t('setup.noVideoDevices') : t('setup.selectVideoDevice')" />
@@ -585,4 +594,5 @@ async function wake() {
     </AlertDialogContent>
   </AlertDialog>
 </template>
+  <CaptureDeviceSettings v-model="settingsFor" />
 </template>

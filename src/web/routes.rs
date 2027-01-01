@@ -193,6 +193,14 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         // Device discovery endpoints
         .route("/devices/atx", get(handlers::devices::list_atx_devices));
 
+    #[cfg(target_os = "linux")]
+    let user_routes = user_routes.route(
+        "/video/device-settings",
+        get(handlers::capture_settings::get)
+            .put(handlers::capture_settings::save)
+            .layer(DefaultBodyLimit::max(4096)),
+    );
+
     #[cfg(feature = "mcp")]
     let user_routes = user_routes.route(
         "/config/mcp",

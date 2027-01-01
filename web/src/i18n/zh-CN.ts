@@ -1,5 +1,17 @@
 import { settingsUiZh } from './settings-ui'
 export default {
+  captureCard: {
+    title: '高级设备配置', boost: '性能增强',
+    warning: '实验性功能',
+    standard: '标准', enhanced: '增强', extreme: '极限',
+    quality: 'JPEG 质量', factory: '原厂',
+    usb2: "USB 2.0 仅在 1080p{'@'}50fps MJPEG 采集时调整输出时序。",
+    supported: '当前已适配采集卡：MS2109、MS2131',
+    boostHint: '仅支持 USB2.0 速率下的特定采集卡。开启后，通过调整采集卡时序等参数实现帧率提升。',
+    scope: "性能设置仅在 1080p{'@'}30fps MJPEG 采集时生效。",
+    unsaved: '未保存', idle: '待开流', pending: '应用中', applied: '已生效',
+    saved: '高级设备配置已保存',
+  },
   pxe: {
     proxy: '由原有 DHCP 服务器分配地址。如果电脑拿不到 IP，请检查路由器和网卡是否在同一广播域。',
     isoOnly: '请选择 ISO 文件。',
@@ -1071,6 +1083,8 @@ export default {
     featureVisibilityDesc: '控制控制台页面显示的功能入口',
     pasteText: '粘贴文本',
     captureActivity: '采集保活',
+    usbLowLatency: 'USB 低延迟视频采集',
+    usbLowLatencyHint: '通过 libusb 边采集边发送 MJPEG，降低网页视频延迟。对所有兼容采集卡生效，切换时画面会短暂中断。',
     keepCaptureAlive: '关闭网页后保持采集',
     selectDevice: '选择设备...',
     videoFormat: '视频格式',

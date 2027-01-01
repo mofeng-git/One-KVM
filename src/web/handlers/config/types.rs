@@ -160,6 +160,7 @@ mod video_config_update_tests {
 pub struct StreamConfigResponse {
     pub mode: StreamMode,
     pub keep_capture_alive: bool,
+    pub usb_low_latency: bool,
     pub encoder: EncoderType,
     pub decoder: VideoDecoderMode,
     pub bitrate_preset: BitratePreset,
@@ -180,6 +181,7 @@ impl From<&StreamConfig> for StreamConfigResponse {
         Self {
             mode: config.mode.clone(),
             keep_capture_alive: config.keep_capture_alive,
+            usb_low_latency: config.usb_low_latency,
             encoder: config.encoder.clone(),
             decoder: config.decoder,
             bitrate_preset: config.bitrate_preset,
@@ -199,6 +201,7 @@ impl From<&StreamConfig> for StreamConfigResponse {
 pub struct StreamConfigUpdate {
     pub mode: Option<StreamMode>,
     pub keep_capture_alive: Option<bool>,
+    pub usb_low_latency: Option<bool>,
     pub encoder: Option<EncoderType>,
     pub decoder: Option<VideoDecoderMode>,
     pub bitrate_preset: Option<BitratePreset>,
@@ -243,6 +246,9 @@ impl StreamConfigUpdate {
     }
 
     pub fn apply_to(&self, config: &mut StreamConfig) {
+        if let Some(enabled) = self.usb_low_latency {
+            config.usb_low_latency = enabled;
+        }
         if let Some(enabled) = self.keep_capture_alive {
             config.keep_capture_alive = enabled;
         }
@@ -1090,6 +1096,24 @@ impl RedfishConfigUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usb_low_latency_is_opt_in_and_patch_preserves_other_controls() {
+        let mut config: StreamConfig =
+            serde_json::from_str(r#"{"keep_capture_alive":true}"#).unwrap();
+        assert!(!config.usb_low_latency);
+        for (patch, enabled, alive) in [
+            (r#"{"usb_low_latency":true}"#, true, true),
+            (r#"{"keep_capture_alive":false}"#, true, false),
+            (r#"{"usb_low_latency":false}"#, false, false),
+        ] {
+            let update: StreamConfigUpdate = serde_json::from_str(patch).unwrap();
+            update.apply_to(&mut config);
+            let response = StreamConfigResponse::from(&config);
+            assert_eq!(response.usb_low_latency, enabled);
+            assert_eq!(response.keep_capture_alive, alive);
+        }
+    }
 
     fn empty_atx_update() -> AtxConfigUpdate {
         AtxConfigUpdate {

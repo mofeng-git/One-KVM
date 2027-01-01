@@ -63,6 +63,7 @@ pub enum VideoDecoderMode {
 pub struct StreamConfig {
     pub mode: StreamMode,
     pub keep_capture_alive: bool,
+    pub usb_low_latency: bool,
     pub encoder: EncoderType,
     pub decoder: VideoDecoderMode,
     pub bitrate_preset: BitratePreset,
@@ -84,6 +85,7 @@ impl Default for StreamConfig {
         Self {
             mode: StreamMode::Mjpeg,
             keep_capture_alive: false,
+            usb_low_latency: false,
             encoder: EncoderType::Auto,
             decoder: VideoDecoderMode::default(),
             bitrate_preset: BitratePreset::Balanced,

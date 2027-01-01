@@ -80,6 +80,8 @@ impl RuntimeBuilder {
             web_overrides,
         } = self;
         let (db, config_store, mut config) = load_runtime_config(&data_dir).await?;
+        #[cfg(target_os = "linux")]
+        crate::video::ms21xx::initialize(&config.capture_profiles);
         config.hid.validate_platform()?;
         web_overrides.apply(&mut config);
 
@@ -309,6 +311,7 @@ async fn build_streamer(
         resolution.height
     );
     let streamer = Streamer::new();
+    streamer.init_usb_low_latency(config.stream.usb_low_latency);
     streamer.set_event_bus(events.clone()).await;
     if let Some(device_path) = config.video.device.as_ref() {
         if let Err(error) = streamer

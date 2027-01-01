@@ -184,6 +184,7 @@ export type BitratePreset =
 export interface StreamConfig {
 	mode: StreamMode;
 	keep_capture_alive: boolean;
+	usb_low_latency: boolean;
 	encoder: EncoderType;
 	decoder: VideoDecoderMode;
 	bitrate_preset: BitratePreset;
@@ -538,6 +539,7 @@ export interface OtgSelfCheckResponse {
 export interface StreamConfigResponse {
 	mode: StreamMode;
 	keep_capture_alive: boolean;
+	usb_low_latency: boolean;
 	encoder: EncoderType;
 	decoder: VideoDecoderMode;
 	bitrate_preset: BitratePreset;
@@ -555,6 +557,7 @@ export interface StreamConfigResponse {
 export interface StreamConfigUpdate {
 	mode?: StreamMode;
 	keep_capture_alive?: boolean;
+	usb_low_latency?: boolean;
 	encoder?: EncoderType;
 	decoder?: VideoDecoderMode;
 	bitrate_preset?: BitratePreset;
