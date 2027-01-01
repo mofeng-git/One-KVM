@@ -1,5 +1,6 @@
 use super::actions::{self, PreparedActions};
 use super::hardware::{HardwareCommand, McpHardware};
+use super::screenshot::ScreenshotParams;
 use crate::{
     config::ConfigStore,
     hid::HidController,
@@ -15,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 
 pub(super) enum Command {
     Status,
-    Screenshot(Option<u8>),
+    Screenshot(ScreenshotParams),
     Actions(PreparedActions, bool),
     Hardware(HardwareCommand),
 }
@@ -94,7 +95,9 @@ impl McpService {
                                 false,
                             )
                         }
-                        Command::Screenshot(quality) => match video.capture_snapshot(quality).await
+                        Command::Screenshot(params) => match video
+                            .capture_snapshot_with_width(params.quality, params.max_width)
+                            .await
                         {
                             Ok(snapshot) => {
                                 with_snapshot(output(json!({"success": true}), false), snapshot)

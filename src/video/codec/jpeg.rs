@@ -10,6 +10,10 @@ use super::traits::{EncodedFormat, EncodedFrame, EncoderConfig};
 use crate::error::{AppError, Result};
 use crate::video::format::{PixelFormat, Resolution};
 
+fn jpeg_error(error: turbojpeg::Error) -> AppError {
+    AppError::VideoError(format!("JPEG compression failed: {error}"))
+}
+
 /// JPEG encoder using libyuv + turbojpeg
 ///
 /// Encoding pipeline (all SIMD accelerated):
@@ -21,6 +25,7 @@ use crate::video::format::{PixelFormat, Resolution};
 /// Use it from a single thread or wrap in a Mutex.
 pub struct JpegEncoder {
     config: EncoderConfig,
+    output_resolution: Resolution,
     compressor: turbojpeg::Compressor,
     /// I420 buffer for YUV encoding (Y + U + V planes)
     i420_buffer: Vec<u8>,
@@ -42,6 +47,7 @@ impl JpegEncoder {
             .map_err(|e| AppError::VideoError(format!("Failed to set JPEG quality: {}", e)))?;
 
         Ok(Self {
+            output_resolution: config.resolution,
             config,
             compressor,
             i420_buffer: Vec::new(),
@@ -71,62 +77,117 @@ impl JpegEncoder {
         Ok(())
     }
 
-    /// Encode I420 buffer to JPEG using turbojpeg's YUV encoder
-    #[inline]
-    fn encode_i420_to_jpeg(&mut self, sequence: u64) -> Result<EncodedFrame> {
-        let width = self.config.resolution.width as usize;
-        let height = self.config.resolution.height as usize;
-
-        // Create YuvImage for turbojpeg (I420 = YUV420 = Sub2x2)
-        let yuv_image = turbojpeg::YuvImage {
-            pixels: self.i420_buffer.as_slice(),
-            width,
-            height,
-            align: 1,                            // No padding between rows
-            subsamp: turbojpeg::Subsamp::Sub2x2, // YUV 4:2:0
-        };
-
-        // Compress YUV directly to JPEG (skips color space conversion!)
-        let jpeg_data = self
-            .compressor
-            .compress_yuv_to_vec(yuv_image)
-            .map_err(|e| AppError::VideoError(format!("JPEG compression failed: {}", e)))?;
-
-        Ok(EncodedFrame::jpeg(
-            Bytes::from(jpeg_data),
-            self.config.resolution,
-            sequence,
-        ))
+    /// Only one-shot captures request an output smaller than the input.
+    pub(crate) fn for_snapshot(config: EncoderConfig, output: Resolution) -> Result<Self> {
+        let mut encoder = Self::new(config)?;
+        encoder.output_resolution = output;
+        Ok(encoder)
     }
 
-    /// Encode BGRA buffer to JPEG using turbojpeg's RGB path.
-    #[inline]
-    fn encode_bgra_to_jpeg(&mut self, sequence: u64) -> Result<EncodedFrame> {
-        let width = self.config.resolution.width as usize;
-        let height = self.config.resolution.height as usize;
+    fn encode_i420_to_jpeg(&mut self, sequence: u64) -> Result<EncodedFrame> {
+        let data = Self::compress_i420(
+            &mut self.compressor,
+            &self.i420_buffer,
+            self.config.resolution,
+            self.output_resolution,
+        )?;
+        Ok(EncodedFrame::jpeg(data, self.output_resolution, sequence))
+    }
 
+    pub(crate) fn snapshot_i420(&mut self, pixels: &[u8]) -> Result<Bytes> {
+        Self::compress_i420(
+            &mut self.compressor,
+            pixels,
+            self.config.resolution,
+            self.output_resolution,
+        )
+    }
+
+    fn compress_i420(
+        compressor: &mut turbojpeg::Compressor,
+        pixels: &[u8],
+        input: Resolution,
+        output: Resolution,
+    ) -> Result<Bytes> {
+        let width = output.width as usize;
+        let height = output.height as usize;
+        let subsamp = turbojpeg::Subsamp::Sub2x2;
+        let len = libyuv::i420_size(width.next_multiple_of(2), height.next_multiple_of(2));
+        let mut scaled;
+        let pixels = if input != output {
+            scaled = vec![0; len];
+            libyuv::i420_scale(
+                pixels,
+                input.width as i32,
+                input.height as i32,
+                &mut scaled,
+                width as i32,
+                height as i32,
+                libyuv::FilterMode::kFilterBox,
+            )
+            .map_err(|e| AppError::VideoError(format!("I420 scale failed: {e}")))?;
+            &scaled[..]
+        } else {
+            if pixels.len() < len {
+                return Err(AppError::VideoError("Incomplete I420 frame".into()));
+            }
+            pixels
+        };
+        compressor
+            .compress_yuv_to_vec(turbojpeg::YuvImage {
+                pixels,
+                width,
+                height,
+                align: 1,
+                subsamp,
+            })
+            .map(Bytes::from)
+            .map_err(jpeg_error)
+    }
+
+    fn encode_bgra_to_jpeg(&mut self, sequence: u64) -> Result<EncodedFrame> {
+        let input = self.config.resolution;
+        let output = self.output_resolution;
+        let pixels = self.bgra_buffer.as_slice();
+        let width = output.width as usize;
+        let height = output.height as usize;
+        let mut scaled;
+        let pixels = if input != output {
+            scaled = vec![0; width * height * 4];
+            libyuv::argb_scale(
+                pixels,
+                input.width as i32,
+                input.height as i32,
+                &mut scaled,
+                width as i32,
+                height as i32,
+                libyuv::FilterMode::kFilterBilinear,
+            )
+            .map_err(|e| AppError::VideoError(format!("BGRA scale failed: {e}")))?;
+            &scaled[..]
+        } else {
+            pixels
+        };
         self.compressor
             .set_subsamp(turbojpeg::Subsamp::Sub2x2)
-            .map_err(|e| AppError::VideoError(format!("Failed to set JPEG subsampling: {}", e)))?;
-
-        let image = turbojpeg::Image {
-            pixels: self.bgra_buffer.as_slice(),
-            width,
-            pitch: width * 4,
-            height,
-            format: turbojpeg::PixelFormat::BGRA,
-        };
-
-        let jpeg_data = self
+            .map_err(jpeg_error)?;
+        let data = self
             .compressor
-            .compress_to_vec(image)
-            .map_err(|e| AppError::VideoError(format!("JPEG compression failed: {}", e)))?;
+            .compress_to_vec(turbojpeg::Image {
+                pixels,
+                width,
+                pitch: width * 4,
+                height,
+                format: turbojpeg::PixelFormat::BGRA,
+            })
+            .map(Bytes::from)
+            .map_err(jpeg_error)?;
+        Ok(EncodedFrame::jpeg(data, output, sequence))
+    }
 
-        Ok(EncodedFrame::jpeg(
-            Bytes::from(jpeg_data),
-            self.config.resolution,
-            sequence,
-        ))
+    pub(crate) fn snapshot_bgra(mut self, pixels: Vec<u8>) -> Result<Bytes> {
+        self.bgra_buffer = pixels;
+        Ok(self.encode_bgra_to_jpeg(0)?.data)
     }
 
     /// Encode YUYV (YUV422) frame to JPEG
