@@ -11,7 +11,8 @@ const props = defineProps<{ active: boolean }>()
 const { t } = useI18n()
 const configStore = useConfigStore()
 const loaded = ref(false)
-const saving = ref(false)
+type CaptureOption = 'keep_capture_alive' | 'usb_low_latency'
+const saving = ref<CaptureOption | null>(null)
 const enabled = computed(() => configStore.stream?.keep_capture_alive ?? false)
 watch(() => props.active, async (active) => {
   if (!active || loaded.value) return
@@ -20,17 +21,17 @@ watch(() => props.active, async (active) => {
     loaded.value = true
   } catch { /* The request layer displays loading failures. */ }
 }, { immediate: true })
-async function update(enabled: boolean) {
+async function update(option: CaptureOption, enabled: boolean) {
   if (saving.value || !loaded.value) return
-  saving.value = true
+  saving.value = option
   try {
-    await configStore.updateStream({ keep_capture_alive: enabled })
+    await configStore.updateStream({ [option]: enabled })
   } catch (error) {
     toast.error(t('settingsUi.saveFailed'), {
       description: error instanceof Error ? error.message : undefined,
     })
   } finally {
-    saving.value = false
+    saving.value = null
   }
 }
 </script>
@@ -39,10 +40,22 @@ async function update(enabled: boolean) {
   <div class="settings-quick-control" data-quick-control="capture">
     <Label for="keep-capture-alive">{{ t('settings.captureActivity') }}</Label>
     <div class="flex items-center gap-2">
-      <Loader2 v-if="saving" class="size-3.5 animate-spin" />
+      <Loader2 v-if="saving === 'keep_capture_alive'" class="size-3.5 animate-spin" />
       <Switch id="keep-capture-alive" :model-value="enabled"
-        :aria-label="t('settings.keepCaptureAlive')" :disabled="saving || !loaded"
-        @update:model-value="update" />
+        :aria-label="t('settings.keepCaptureAlive')" :disabled="!!saving || !loaded"
+        @update:model-value="update('keep_capture_alive', $event)" />
+    </div>
+  </div>
+  <div class="settings-quick-control" data-quick-control="usb-low-latency">
+    <div class="space-y-1">
+      <Label for="usb-low-latency">{{ t('settings.usbLowLatency') }}</Label>
+      <p id="usb-low-latency-hint" class="text-xs text-muted-foreground">{{ t('settings.usbLowLatencyHint') }}</p>
+    </div>
+    <div class="flex shrink-0 items-center gap-2">
+      <Loader2 v-if="saving === 'usb_low_latency'" class="size-3.5 animate-spin" />
+      <Switch id="usb-low-latency" :model-value="configStore.stream?.usb_low_latency ?? false"
+        aria-describedby="usb-low-latency-hint" :disabled="!!saving || !loaded"
+        @update:model-value="update('usb_low_latency', $event)" />
     </div>
   </div>
 </template>

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>MS2109 与 MS2131 采集帧率对比 · One-KVM</title>
+<style>
+* { box-sizing: border-box }
+:root {
+  --ink:#f6f8fa; --soft:#a0abba; --line:#23262a; --track:#16191c;
+  --standard:#fbc12b; --enhanced:#2dd0b9; --extreme:#3b70f4;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+body {
+  margin:0; background:#030405; color:var(--ink);
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+}
+main { width:min(940px,92%); margin:auto; padding:clamp(24px,6vw,68px) 0 32px }
+header,.heading,.legend,summary { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.brand { display:flex; align-items:center; gap:9px; font:bold 13px var(--mono); letter-spacing:.09em }
+.brand svg { width:22px; height:20px }
+.meta, .sub, .legend, footer { color:var(--soft); font-size:13px }
+.meta { font-family:var(--mono) }
+h1 { margin:18px 0 0; font-weight:680; letter-spacing:.025em; font-size:clamp(22px,3vw,30px); line-height:1.28 }
+.tabs { display:flex; padding:3px; gap:2px; border:1px solid var(--line); border-radius:9px; background:#101215 }
+button { cursor:pointer; background:none; color:var(--soft); font:inherit; font-size:13px; padding:5px 14px; border:0; border-radius:6px; white-space:nowrap }
+button[aria-pressed="true"] { background:#292d33; color:var(--ink); font-weight:600 }
+button:hover, summary:hover { color:var(--ink) }
+button:focus-visible,summary:focus-visible { outline:2px solid #729aff; outline-offset:3px }
+.heading { align-items:flex-end; margin-bottom:24px }
+article { border-top:1px solid var(--line); padding:24px 0 26px }
+h2 { color:var(--ink); display:flex; align-items:baseline; flex-wrap:wrap; gap:10px; font:bold 20px var(--mono); margin:0 0 3px }
+h2 small { font:500 13px var(--mono); color:var(--soft) }
+h2 small::before { content:'·'; margin-right:10px }
+.sub { margin:0 }
+.legend { margin-bottom:10px; align-items:end }
+.columns,.row {
+  display:grid; grid-template-columns:2.5em minmax(0,1fr) 62px 72px;
+  align-items:center; column-gap:12px;
+}
+.columns { font-size:12px; color:var(--soft); text-align:right; grid-template-columns:1fr 62px 72px; gap:12px }
+.row { min-height:40px; font-weight:550 }
+.track { height:16px; background:var(--track); border-radius:4px; overflow:hidden }
+.bar { display:block; background:var(--hue); height:100%; border-radius:inherit; transition:width .28s ease }
+.row:nth-child(1) { --hue:var(--standard) }
+.row:nth-child(2) { --hue:var(--enhanced) }
+.row:nth-child(3) { --hue:var(--extreme) }
+.value,.change { font:700 16px var(--mono); text-align:right; font-variant-numeric:tabular-nums }
+.change { font-size:14px; font-weight:500; color:#c4cdd8 }
+.row:first-child .change { color:var(--soft); font-weight:400; font-family:inherit; font-size:12px }
+footer { border-top:1px solid var(--line); padding-top:16px; font-size:12px }
+footer p { margin:0 }
+summary { cursor:pointer; list-style:none; justify-content:flex-start; width:fit-content; margin-top:12px; color:#c7cfda }
+summary::-webkit-details-marker { display:none }
+summary::before { content:'＋'; font:16px/1 var(--mono) }
+details[open] summary::before { content:'−' }
+ul { margin:10px 0 0; padding-left:18px }
+li + li { margin-top:6px }
+@media (max-width:640px) {
+  main { width:calc(100% - 32px) }
+  .heading { align-items:center; margin:19px 0 20px }
+  h1 { margin:0; font-size:20px; letter-spacing:0 }
+  .meta,.brand,.sub,h2 small { font-size:12px }
+  .legend { display:block; margin-bottom:1px }
+  .columns { margin-top:9px }
+  .columns,.row { column-gap:7px }
+  .columns { grid-template-columns:1fr 49px 55px; font-size:11px }
+  .row { grid-template-columns:2.15em minmax(0,1fr) 49px 55px; font-size:14px; min-height:34px }
+  .track { height:13px; border-radius:3px }
+  .value { font-size:14px }
+  .change { font-size:12px }
+  article { padding:19px 0 }
+  button { padding:4px 9px; font-size:12px }
+}
+@media(max-width:370px) { .heading { flex-wrap:wrap } .meta { font-size:11px } }
+@media(prefers-reduced-motion:reduce) { .bar { transition:none } }
+@media print { body { print-color-adjust:exact; -webkit-print-color-adjust:exact } .tabs {display:none} }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 22 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="1.5" y="2" width="19" height="13" rx="2.6"/><path d="M7 18h8M11 15v3"/><path stroke="none" fill="#2dd0b9" d="M9 5.3v6.4l5.2-3.2z"/></svg>
+      ONE-KVM
+    </div>
+    <div class="meta">1080p · MJPEG · USB 2.0</div>
+  </header>
+  <div class="heading">
+    <h1>三档采集性能对比</h1>
+    <div class="tabs" role="group" aria-label="显示指标">
+      <button type="button" aria-pressed="true" data-view="fps">帧率</button>
+      <button type="button" aria-pressed="false" data-view="interval">帧间隔</button>
+    </div>
+  </div>
+  <div id="charts" aria-live="polite"></div>
+  <footer>
+    <p id="note"></p>
+    <details>
+      <summary>测试说明</summary>
+      <ul>
+        <li>每张卡单独与自身标准档比较。采集结果来自不同轮次，未计入网络传输、浏览器解码或屏幕显示时间。实际表现随输入信号、固件和主机负载变化。</li>
+      </ul>
+    </details>
+  </footer>
+</main>
+<script>
+const cards = [
+  { model:'MS2109', fps:[30,35.96,37.87] },
+  { model:'MS2131', fps:[50.01,54.00,59.94] }
+]
+const modes = ['标准','增强','极限']
+const charts = document.querySelector('#charts')
+const buttons = document.querySelectorAll('[data-view]')
+function render(view) {
+  const interval = view === 'interval'
+  const max = interval ? 35 : 60
+  const unit = interval ? '毫秒' : '帧/秒'
+  for (const button of buttons) button.setAttribute('aria-pressed',String(button.dataset.view === view))
+  charts.innerHTML = cards.map((card,i) => {
+    const rows = card.fps.map((fps,n) => {
+      const value = interval ? 1000 / fps : fps
+      const gain = interval ? 1 - card.fps[0] / fps : fps / card.fps[0] - 1
+      const delta = n ? (interval ? '−' : '+') + (gain * 100).toFixed(1) + '%' : '基准'
+      return `<div class="row" role="listitem">
+        <span>${modes[n]}</span>
+        <span class="track" aria-hidden="true"><span class="bar" style="width:${100*value/max}%"></span></span>
+        <span class="value">${value.toFixed(2)}</span><span class="change">${delta}</span>
+      </div>`
+    }).join('')
+    return `<article aria-labelledby="card-${i}">
+      <div class="legend">
+        <div><h2 id="card-${i}">${card.model}<small>USB 2.0</small></h2>
+        <p class="sub">1080p MJPEG</p></div>
+        <div class="columns"><span></span><span>${unit}</span><span>较标准档</span></div>
+      </div>
+      <div role="list" aria-label="${card.model} 采集${interval?'帧间隔':'帧率'}，单位${unit}">${rows}</div>
+    </article>`
+  }).join('')
+  document.querySelector('#note').textContent = interval
+    ? '横轴为 0–35 毫秒。帧间隔 = 1,000 ÷ 帧率，越短越好。'
+    : '横轴为 0–60 帧/秒，增幅以各卡的标准档为基准。'
+}
+for (const button of buttons) button.addEventListener('click',()=>render(button.dataset.view))
+render('fps')
+</script>
+</body>
+</html>

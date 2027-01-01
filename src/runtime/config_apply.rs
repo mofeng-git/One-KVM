@@ -70,6 +70,12 @@ pub(crate) async fn apply_stream_config(
         .stream_manager
         .set_keep_capture_alive(new_config.keep_capture_alive);
 
+    state
+        .stream_manager
+        .streamer()
+        .set_usb_low_latency(new_config.usb_low_latency)
+        .await?;
+
     let ice_changed = old_config.webrtc_udp_port_range != new_config.webrtc_udp_port_range
         || old_config.stun_server != new_config.stun_server
         || old_config.turn_server != new_config.turn_server

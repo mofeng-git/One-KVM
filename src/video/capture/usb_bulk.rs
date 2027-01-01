@@ -70,6 +70,9 @@ struct LibusbApi {
     init: unsafe extern "C" fn(*mut *mut c_void) -> c_int,
     exit: unsafe extern "C" fn(*mut c_void),
     open_device_with_vid_pid: unsafe extern "C" fn(*mut c_void, u16, u16) -> *mut c_void,
+    get_device: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    get_bus_number: unsafe extern "C" fn(*mut c_void) -> u8,
+    get_device_address: unsafe extern "C" fn(*mut c_void) -> u8,
     close: unsafe extern "C" fn(*mut c_void),
     set_auto_detach_kernel_driver: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     claim_interface: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
@@ -119,6 +122,9 @@ fn load_libusb() -> Result<Arc<LibusbApi>, String> {
         init: load_symbol(handle, "libusb_init")?,
         exit: load_symbol(handle, "libusb_exit")?,
         open_device_with_vid_pid: load_symbol(handle, "libusb_open_device_with_vid_pid")?,
+        get_device: load_symbol(handle, "libusb_get_device")?,
+        get_bus_number: load_symbol(handle, "libusb_get_bus_number")?,
+        get_device_address: load_symbol(handle, "libusb_get_device_address")?,
         close: load_symbol(handle, "libusb_close")?,
         set_auto_detach_kernel_driver: load_symbol(handle, "libusb_set_auto_detach_kernel_driver")?,
         claim_interface: load_symbol(handle, "libusb_claim_interface")?,
@@ -169,26 +175,61 @@ fn configured_vid_pid() -> (u16, u16) {
     )
 }
 
-/// Whether the direct USB bulk capture path should be used for this device.
-pub fn should_use(device_path: &Path, format: PixelFormat) -> bool {
-    if format != PixelFormat::Mjpeg || !env_truthy("ONE_KVM_USB_BULK") {
+fn usb_parent(path: &Path) -> Option<std::path::PathBuf> {
+    let node = path.canonicalize().ok()?;
+    let sys = Path::new("/sys/class/video4linux").join(node.file_name()?);
+    Some(sys.join("device").canonicalize().ok()?.parent()?.to_owned())
+}
+
+fn read_attr(base: &Path, attr: &str) -> Option<String> {
+    Some(
+        std::fs::read_to_string(base.join(attr))
+            .ok()?
+            .trim()
+            .to_owned(),
+    )
+}
+
+// Preserve explicit developer overrides; the settings switch alone can
+// never detach an arbitrary UVC device or a SuperSpeed interface.
+pub fn should_use(
+    device_path: &Path,
+    format: PixelFormat,
+    resolution: Resolution,
+    enabled: bool,
+) -> bool {
+    let legacy = env_truthy("ONE_KVM_USB_BULK");
+    if format != PixelFormat::Mjpeg || !(enabled || legacy) {
         return false;
     }
-    if env_truthy("ONE_KVM_USB_BULK_FORCE") {
+    if legacy && env_truthy("ONE_KVM_USB_BULK_FORCE") {
         return true;
     }
-    let Some(name) = device_path.file_name().and_then(|name| name.to_str()) else {
+    let Some(base) = usb_parent(device_path) else {
         return false;
     };
-    let base = Path::new("/sys/class/video4linux")
-        .join(name)
-        .join("device");
-    let read_hex = |file: &str| -> Option<u16> {
-        let text = std::fs::read_to_string(base.join("..").join(file)).ok()?;
-        u16::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok()
+    let read_hex = |name| u16::from_str_radix(&read_attr(&base, name)?, 16).ok();
+    let ids = configured_vid_pid();
+    if read_hex("idVendor") != Some(ids.0) || read_hex("idProduct") != Some(ids.1) {
+        return false;
+    }
+    if legacy {
+        return true;
+    }
+    let Some(port) = base.file_name().and_then(|s| s.to_str()) else {
+        return false;
     };
-    let (vid, pid) = configured_vid_pid();
-    read_hex("idVendor") == Some(vid) && read_hex("idProduct") == Some(pid)
+    let ep = base.join(format!("{port}:1.1/ep_83"));
+    ids == (DEFAULT_VID, DEFAULT_PID)
+        && read_attr(&base, "speed").as_deref() == Some("480")
+        && read_attr(&base, "bcdDevice").as_deref() == Some("2100")
+        && read_attr(&ep, "type").as_deref() == Some("Bulk")
+        && read_attr(&ep, "wMaxPacketSize").as_deref() == Some("0200")
+        && matches!(
+            (resolution.width, resolution.height),
+            (1920, 1080) | (1280, 720)
+        )
+        && libusb_api().is_ok()
 }
 
 fn frame_index_for(resolution: Resolution) -> Option<u8> {
@@ -245,6 +286,7 @@ struct BulkParser {
     sync_tail: Vec<u8>,
     in_payload: bool,
     payload_flags: u8,
+    payload_pts: Option<[u8; 4]>,
     payload_remaining: usize,
     partial_header: Vec<u8>,
     frame: FrameState,
@@ -260,6 +302,7 @@ impl BulkParser {
             sync_tail: Vec::new(),
             in_payload: false,
             payload_flags: 0,
+            payload_pts: None,
             payload_remaining: 0,
             partial_header: Vec::new(),
             frame: FrameState::idle(),
@@ -368,7 +411,11 @@ impl BulkParser {
                 continue;
             }
             let take = self.payload_remaining.min(data.len() - cursor);
-            self.process_payload_data(&data[cursor..cursor + take], events);
+            self.process_payload_data(
+                &data[cursor..cursor + take],
+                short && cursor + take == data.len(),
+                events,
+            );
             cursor += take;
             self.payload_remaining -= take;
             if self.payload_remaining == 0 {
@@ -390,6 +437,11 @@ impl BulkParser {
         let fid = flags & UVC_STREAM_FID;
         self.in_payload = true;
         self.payload_flags = flags;
+        self.payload_pts = if header.len() == 12 && flags & !1 == 0x8c {
+            Some(header[2..6].try_into().unwrap())
+        } else {
+            None
+        };
         self.payload_remaining = self.max_payload.saturating_sub(header_len);
 
         if self.frame.active && fid != self.frame.fid {
@@ -429,37 +481,52 @@ impl BulkParser {
         };
     }
 
-    fn process_payload_data(&mut self, data: &[u8], events: &mut VecDeque<UsbBulkEvent>) {
-        if data.is_empty() || !self.frame.active || self.frame.skip {
+    fn process_payload_data(
+        &mut self,
+        data: &[u8],
+        short_end: bool,
+        events: &mut VecDeque<UsbBulkEvent>,
+    ) {
+        let frame = &mut self.frame;
+        if data.is_empty() || !frame.active || frame.skip || frame.error {
             return;
         }
-        if !self.frame.validated {
-            self.frame.buf.extend_from_slice(data);
-            if self.frame.buf.len() >= 2 {
-                if self.frame.buf[0] == 0xFF && self.frame.buf[1] == 0xD8 {
-                    self.frame.validated = true;
-                    events.push_back(UsbBulkEvent::FrameStart {
-                        sequence: self.frame.sequence,
-                    });
-                    events.push_back(UsbBulkEvent::Chunk {
-                        sequence: self.frame.sequence,
-                        data: Bytes::copy_from_slice(&self.frame.buf),
-                    });
-                } else {
-                    self.frame.buf.clear();
-                    self.frame.skip = true;
-                }
+        let start = if frame.validated { frame.buf.len() } else { 0 };
+        frame.buf.extend_from_slice(data);
+        if !frame.validated {
+            if frame.buf.len() < 2 {
+                return;
             }
-            return;
+            if !frame.buf.starts_with(&[0xff, 0xd8]) {
+                frame.buf.clear();
+                frame.skip = true;
+                return;
+            }
+            frame.validated = true;
+            events.push_back(UsbBulkEvent::FrameStart {
+                sequence: frame.sequence,
+            });
         }
-        if self.frame.error {
-            return;
+        // An appended EOF is a single short USB packet. It may be the
+        // entire final URB, with the EOI in the preceding full URB.
+        if short_end && data.len() >= 12 {
+            if let Some(tail) = crate::video::ms21xx::appended_eof(&frame.buf) {
+                if tail[1] & UVC_STREAM_FID != frame.fid
+                    || self.payload_pts.as_ref().map(|p| &p[..]) != Some(&tail[2..6])
+                {
+                    frame.error = true;
+                    return;
+                }
+                frame.buf.truncate(frame.buf.len() - 12);
+                self.payload_flags |= UVC_STREAM_EOF;
+            }
         }
-        self.frame.buf.extend_from_slice(data);
-        events.push_back(UsbBulkEvent::Chunk {
-            sequence: self.frame.sequence,
-            data: Bytes::copy_from_slice(data),
-        });
+        if frame.buf.len() > start {
+            events.push_back(UsbBulkEvent::Chunk {
+                sequence: frame.sequence,
+                data: Bytes::copy_from_slice(&frame.buf[start..]),
+            });
+        }
     }
 
     fn end_payload(&mut self, events: &mut VecDeque<UsbBulkEvent>) {
@@ -629,6 +696,18 @@ impl UsbBulkCapture {
             resolution,
         };
 
+        // VID/PID alone can open a different card when two are attached.
+        // Verify the selected video node before detaching any driver.
+        let device = unsafe { (capture.api.get_device)(handle) };
+        let bus = unsafe { (capture.api.get_bus_number)(device) };
+        let addr = unsafe { (capture.api.get_device_address)(device) };
+        let path = usb_parent(device_path).ok_or("USB video node disappeared")?;
+        if read_attr(&path, "busnum") != Some(bus.to_string())
+            || read_attr(&path, "devnum") != Some(addr.to_string())
+        {
+            return Err("USB address does not match selected video node".into());
+        }
+
         capture.check(
             unsafe { (capture.api.set_auto_detach_kernel_driver)(capture.handle, 1) },
             "set_auto_detach_kernel_driver",
@@ -661,6 +740,9 @@ impl UsbBulkCapture {
                 "UVC probe negotiated unexpected format/frame: {} / {}",
                 probe[2], probe[3]
             ));
+        }
+        if u32::from_le_bytes(probe[4..8].try_into().unwrap()).abs_diff(interval) > 1 {
+            return Err("Unexpected UVC frame interval".into());
         }
         let max_payload = u32::from_le_bytes(probe[22..26].try_into().unwrap()) as usize;
         if max_payload == 0 || max_payload > 1024 * 1024 {
@@ -759,6 +841,22 @@ impl UsbBulkCapture {
         self.resolution
     }
 
+    /// MS2131 commits F620 at a frame boundary. Without re-submitting
+    /// completed URBs the device stalls before that boundary. Drain on the
+    /// capture thread while a scoped worker performs only the HID operation.
+    /// Discard the partial frame at the caller before resuming live delivery.
+    pub fn drain_during(&mut self, operation: impl FnOnce() + Send) {
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(operation);
+            while !worker.is_finished() {
+                if let Err(error) = self.next_event(Duration::from_millis(10)) {
+                    self.state.lock().failed = Some(error);
+                    break;
+                }
+            }
+        });
+    }
+
     pub fn next_event(&mut self, timeout: Duration) -> Result<Option<UsbBulkEvent>, String> {
         let deadline = std::time::Instant::now() + timeout;
         loop {
@@ -855,6 +953,47 @@ mod tests {
             parser.process_urb(chunk, chunk.len() < 32, &mut events);
         }
         events.into_iter().collect()
+    }
+
+    #[test]
+    fn eof_inside_short_urb_is_not_forwarded_or_mixed_with_next_frame() {
+        for split in [false, true] {
+            let mut parser = BulkParser::new(15360, 0);
+            let mut events = VecDeque::new();
+            let jpeg = b"\xff\xd8image\xff\xd9";
+            let mut first = payload(12, 0x8d, jpeg);
+            let tail = payload(12, 0x8f, &[]);
+            if split {
+                parser.process_urb(&first, false, &mut events);
+                first.clear();
+            }
+            first.extend(tail);
+            parser.process_urb(&first, true, &mut events);
+            assert!(
+                matches!(events.back(), Some(UsbBulkEvent::FrameComplete{jpeg:j,..}) if j==jpeg)
+            );
+            let sent: Vec<u8> = events
+                .iter()
+                .filter_map(|e| {
+                    if let UsbBulkEvent::Chunk { data, .. } = e {
+                        Some(&data[..])
+                    } else {
+                        None
+                    }
+                })
+                .flatten()
+                .copied()
+                .collect();
+            assert_eq!(sent, jpeg);
+            let mut bad = payload(12, 0x8c, jpeg);
+            bad.extend(payload(12, 0x8f, &[]));
+            parser.process_urb(&bad, true, &mut events);
+            parser.process_urb(&payload(12, 0x8e, &[]), true, &mut events);
+            assert!(matches!(
+                events.back(),
+                Some(UsbBulkEvent::FrameAborted { .. })
+            ));
+        }
     }
 
     #[test]

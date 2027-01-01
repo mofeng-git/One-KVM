@@ -716,6 +716,7 @@ export interface VideoFormat {
 }
 
 export interface VideoDevice {
+  tuning_model?: 'MS2109' | 'MS2130' | 'MS2131' | null
   path: string
   name: string
   driver: string

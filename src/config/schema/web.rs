@@ -209,3 +209,31 @@ mod tests {
         assert!(MsdConfig::validate_inquiry_string("CD-ROM", "bad\tname").is_err());
     }
 }
+
+/// Per physical USB port. The main video format remains in VideoConfig.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapturePerformance {
+    #[default]
+    Standard,
+    Enhanced,
+    Extreme,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureProfile {
+    pub performance: CapturePerformance,
+    pub quality: u8,
+    pub edid: Option<Vec<u8>>,
+}
+
+impl Default for CaptureProfile {
+    fn default() -> Self {
+        Self {
+            performance: CapturePerformance::Standard,
+            quality: 75,
+            edid: None,
+        }
+    }
+}

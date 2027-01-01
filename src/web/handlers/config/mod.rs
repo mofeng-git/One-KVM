@@ -52,6 +52,7 @@ fn sanitize_config_for_api(config: &mut AppConfig) {
     // Targets are served by /api/targets; keep /api/config identical to a
     // single-target controller.
     config.targets = None;
+    config.capture_profiles.clear();
 }
 
 pub async fn get_all_config(State(state): State<Arc<AppState>>) -> Json<AppConfig> {

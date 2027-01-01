@@ -1,5 +1,19 @@
 import { settingsUiEn } from './settings-ui'
 export default {
+  captureCard: {
+    title: 'Device settings', boost: 'Performance', edid: 'EDID management',
+    warning: 'Experimental feature',
+    standard: 'Standard', enhanced: 'Boost', extreme: 'Max',
+    quality: 'JPEG quality', factory: 'Factory',
+    usb2: 'USB 2.0 adjusts output timing for 1080p50 MJPEG only. Switch back to Standard if the picture breaks up.',
+    usb3: 'USB 3.0 keeps native timing. When MJPEG or YUYV frames queue up, Boost skips one and Max takes the newest available frame.',
+    scope: 'Performance settings apply to 1080p30 MJPEG only. Higher rates may be unstable.',
+    idle: 'Waiting for compatible capture', pending: 'Waiting for warmup or settings to apply', applied: 'Applied to the current stream',
+    current: 'Current', preview: 'Pending', download: 'Download', import: 'Import',
+    invalid: 'Choose a valid 256-byte EDID with correct checksums.',
+    ram: 'Download the current EDID first to keep a backup. Changes use RAM only. Profiles are saved per USB port and reloaded on stream start. HDMI may need reconnecting.',
+    saved: 'Device settings saved. Performance settings apply during compatible capture.',
+  },
   pxe: {
     proxy: 'An existing DHCP server must assign addresses. If a PC gets no address, check that the router and client share a broadcast domain.',
     isoOnly: 'Choose an ISO file.',
@@ -1072,6 +1086,8 @@ export default {
     featureVisibilityDesc: 'Control which feature entry points are shown on the console page',
     pasteText: 'Paste Text',
     captureActivity: 'Capture Activity',
+    usbLowLatency: 'Low-latency USB video capture',
+    usbLowLatencyHint: 'MS2131 · USB 2.0 · MJPEG. Stream data as it arrives via libusb. Switching briefly interrupts video.',
     keepCaptureAlive: 'Keep capture active after closing the browser',
     selectDevice: 'Select device...',
     videoFormat: 'Video Format',

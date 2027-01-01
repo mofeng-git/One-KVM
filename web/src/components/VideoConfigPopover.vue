@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CaptureDeviceSettings from '@/components/CaptureDeviceSettings.vue'
 import { focusConsolePanel } from "@/composables/useConsoleAppearance"
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -17,7 +18,7 @@ import {
   SelectItem,
   SelectTrigger,
 } from '@/components/ui/select'
-import { Monitor, RefreshCw, Loader2, Zap, Scale, Image } from 'lucide-vue-next'
+import { Monitor, RefreshCw, Loader2, Zap, Scale, Image, Settings } from 'lucide-vue-next'
 import HelpTooltip from '@/components/HelpTooltip.vue'
 import {
   configApi,
@@ -55,6 +56,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const settingsFor = ref<VideoDevice | null>(null)
 const configStore = useConfigStore()
 
 // Device list
@@ -708,14 +710,21 @@ watch(
 
           <div class="flex items-center justify-between">
             <h5 class="text-xs font-medium text-muted-foreground">{{ t('actionbar.deviceSettings') }}</h5>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              :disabled="loadingDevices"
-              @click="loadDevices"
-            >
-              <RefreshCw :class="['size-3.5', loadingDevices && 'animate-spin']" />
-            </Button>
+            <div class="flex items-center gap-1">
+              <Button v-if="selectedDeviceInfo?.tuning_model" variant="ghost" size="icon-xs"
+                :title="t('captureCard.title')" :aria-label="t('captureCard.title')"
+                @click="settingsFor = selectedDeviceInfo; emit('update:open', false)">
+                <Settings class="size-3.5" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                :disabled="loadingDevices"
+                @click="loadDevices"
+              >
+                <RefreshCw :class="['size-3.5', loadingDevices && 'animate-spin']" />
+              </Button>
+            </div>
           </div>
 
           <!-- Device Selection -->
@@ -780,4 +789,5 @@ watch(
       </div>
     </PopoverContent>
   </Popover>
+  <CaptureDeviceSettings v-model="settingsFor" />
 </template>
