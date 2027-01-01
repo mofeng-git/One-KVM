@@ -1,5 +1,5 @@
 //! Only XDATA feature reports. No EEPROM commands or caller-supplied addresses.
-use super::{quantization, validate_edid, Strategy};
+use super::{quantization, Strategy};
 use crate::config::CapturePerformance;
 use std::{
     fs::{self, File},
@@ -38,7 +38,7 @@ impl Device {
         };
         let port = usb.to_str()?;
         let key = match strategy {
-            Strategy::A7 => port.to_owned(), // Preserve existing EDID profiles.
+            Strategy::A7 => port.to_owned(),
             _ => format!("{port}/{model}/usb{}", strategy.usb_version()),
         };
         Some(Self {
@@ -100,11 +100,10 @@ impl Device {
         Some(node)
     }
 
-    pub fn check(&self) -> Result<()> {
-        if self.strategy != Strategy::SuperSpeed {
-            self.open()?;
-        }
-        Ok(())
+    pub fn can_tune(&self) -> bool {
+        self.strategy != Strategy::SuperSpeed
+            && matches!(self.model, "MS2109" | "MS2131")
+            && self.open().is_ok()
     }
 
     pub fn open(&self) -> Result<Card> {
@@ -138,7 +137,7 @@ impl Device {
             return Ok(card);
         }
         card.expect(0xf800, &[0xa7, 0x10, 0x9a])?;
-        // Factory A7 overlay loads a plain 256-byte EDID from CD52.
+        // Verify the factory A7 firmware signature before writing timing registers.
         card.expect(
             0xd120,
             &[0x7b, 0xff, 0x7a, 0xcd, 0x79, 0x52, 0x02, 0xcc, 0x10],
@@ -192,48 +191,6 @@ impl Card {
             }
         }
         Ok(())
-    }
-    fn block(&self, base: u16) -> Result<Vec<u8>> {
-        (0..256).map(|i| self.read(base + i)).collect()
-    }
-    // ROM 6345 gates DDC access with F819 bit 0. Always close it, including on failure.
-    pub fn edid(&self, update: Option<&[u8]>) -> Result<Vec<u8>> {
-        if self.1 != Strategy::A7 {
-            return Err(invalid("EDID unsupported"));
-        }
-        if let Some(data) = update {
-            validate_edid(data)?;
-        }
-        let old = self.read(0xf819)?;
-        if old & 1 != 0 {
-            return Err(invalid("MS2109 EDID RAM busy"));
-        }
-        let result = (|| {
-            self.write(0xf819, old | 1)?;
-            self.expect(0xf819, &[old | 1])?;
-            let before = self.block(0xfb00)?;
-            if let Some(data) = update.filter(|data| *data != before) {
-                if let Err(err) = self.replace(&before, data) {
-                    if self.replace(data, &before).is_err() {
-                        return Err(invalid("EDID rollback failed. Reconnect the capture card."));
-                    }
-                    return Err(err);
-                }
-            }
-            Ok(before)
-        })();
-        self.write(0xf819, old)
-            .and_then(|_| self.expect(0xf819, &[old]))
-            .map_err(|_| invalid("EDID gate restore failed. Reconnect the capture card."))?;
-        result
-    }
-    fn replace(&self, old: &[u8], new: &[u8]) -> Result<()> {
-        for (i, (&a, &b)) in old.iter().zip(new).enumerate() {
-            if a != b {
-                self.write(0xfb00 + i as u16, b)?;
-            }
-        }
-        self.expect(0xfb00, new)
     }
     fn latch(&self) -> Result<()> {
         self.write(0xfd00, 1)?;
@@ -452,6 +409,7 @@ mod tests {
             let superspeed = identify("345f", pid, "5000").unwrap();
             assert_eq!(high.strategy, Strategy::HighSpeed);
             assert_eq!(superspeed.strategy, Strategy::SuperSpeed);
+            assert!(!superspeed.can_tune());
             assert!(superspeed.open().is_err());
             assert!(keys.insert(high.key));
             assert!(keys.insert(superspeed.key));

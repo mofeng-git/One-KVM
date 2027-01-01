@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import type { VideoDevice } from '@/api'
-import CaptureDeviceSettings from '@/components/CaptureDeviceSettings.vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Eye, EyeOff, Loader2, Save, Settings } from 'lucide-vue-next'
-import { configApi, streamApi, type EncoderBackendInfo } from '@/api'
+import { Eye, EyeOff, Loader2, Save } from 'lucide-vue-next'
+import { streamApi, type EncoderBackendInfo } from '@/api'
 import { EncoderType, VideoDecoderMode } from '@/types/generated'
 import { useConfigStore } from '@/stores/config'
 import CaptureActivityControl from '@/components/CaptureActivityControl.vue'
@@ -19,14 +17,7 @@ import { Separator } from '@/components/ui/separator'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
 const props = defineProps<{ active: boolean }>()
 const { t } = useI18n()
-const settingsFor = ref<VideoDevice | null>(null)
 const configStore = useConfigStore()
-const cards = ref<VideoDevice[]>([])
-async function loadCards() {
-  try {
-    cards.value = (await configApi.listDevices()).video.filter(device => device.tuning_model)
-  } catch { cards.value = [] }
-}
 const showPasswords = ref(false)
 const config = ref({
   encoder_backend: EncoderType.Auto,
@@ -99,7 +90,7 @@ async function loadBackends() {
 }
 
 watch(() => props.active, async (active) => {
-  if (active) await Promise.all([loadStreamConfig(), loadBackends(), loadCards()])
+  if (active) await Promise.all([loadStreamConfig(), loadBackends()])
 }, { immediate: true })
 </script>
 
@@ -108,10 +99,6 @@ watch(() => props.active, async (active) => {
 <div v-show="active" class="space-y-4">
   <CaptureActivityControl :active="active" />
 
-  <div v-for="card in cards" :key="card.path" class="settings-quick-control">
-    <span class="truncate text-sm">{{ card.name }} · {{ card.path }}</span>
-    <Button variant="outline" size="sm" @click="settingsFor = card"><Settings />{{ t('captureCard.title') }}</Button>
-  </div>
   <!-- Encoder Settings -->
   <Card>
     <CardHeader class="settings-card-heading"
@@ -274,5 +261,4 @@ watch(() => props.active, async (active) => {
   </Card>
 </div>
 
-  <CaptureDeviceSettings v-model="settingsFor" />
 </template>

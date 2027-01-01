@@ -1,4 +1,4 @@
-//! Experimental userspace UVC bulk capture with early JPEG chunk delivery.
+//! Experimental userspace UVC bulk and isochronous capture with early JPEG chunk delivery.
 //!
 //! The default V4L2/uvcvideo path only returns a frame after uvcvideo has seen
 //! the end of the frame.  The capture card used here sends a 1080p MJPEG frame
@@ -26,6 +26,9 @@ const UVC_STREAM_EOF: u8 = 1 << 1;
 const UVC_STREAM_FID: u8 = 1;
 
 const LIBUSB_TRANSFER_COMPLETED: c_int = 0;
+const LIBUSB_TRANSFER_TYPE_ISO: u8 = 1;
+// 16 high-speed microframes per callback (2 ms).
+const ISO_PACKETS: usize = 16;
 const LIBUSB_TRANSFER_TYPE_BULK: u8 = 2;
 const LIBUSB_ERROR_INTERRUPTED: c_int = -10;
 
@@ -49,6 +52,14 @@ pub enum UsbBulkEvent {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct IsoPacket {
+    length: c_uint,
+    actual_length: c_uint,
+    status: c_int,
+}
+
+#[repr(C)]
 struct LibusbTransfer {
     dev_handle: *mut c_void,
     flags: u8,
@@ -62,6 +73,8 @@ struct LibusbTransfer {
     user_data: *mut c_void,
     buffer: *mut u8,
     num_iso_packets: c_int,
+    // Flexible array begins before the struct's trailing alignment padding.
+    iso_packet_desc: [IsoPacket; 0],
 }
 
 struct LibusbApi {
@@ -69,8 +82,9 @@ struct LibusbApi {
     _handle: *mut c_void,
     init: unsafe extern "C" fn(*mut *mut c_void) -> c_int,
     exit: unsafe extern "C" fn(*mut c_void),
-    open_device_with_vid_pid: unsafe extern "C" fn(*mut c_void, u16, u16) -> *mut c_void,
-    get_device: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    get_device_list: unsafe extern "C" fn(*mut c_void, *mut *mut *mut c_void) -> isize,
+    free_device_list: unsafe extern "C" fn(*mut *mut c_void, c_int),
+    open: unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> c_int,
     get_bus_number: unsafe extern "C" fn(*mut c_void) -> u8,
     get_device_address: unsafe extern "C" fn(*mut c_void) -> u8,
     close: unsafe extern "C" fn(*mut c_void),
@@ -121,8 +135,9 @@ fn load_libusb() -> Result<Arc<LibusbApi>, String> {
         _handle: handle,
         init: load_symbol(handle, "libusb_init")?,
         exit: load_symbol(handle, "libusb_exit")?,
-        open_device_with_vid_pid: load_symbol(handle, "libusb_open_device_with_vid_pid")?,
-        get_device: load_symbol(handle, "libusb_get_device")?,
+        get_device_list: load_symbol(handle, "libusb_get_device_list")?,
+        free_device_list: load_symbol(handle, "libusb_free_device_list")?,
+        open: load_symbol(handle, "libusb_open")?,
         get_bus_number: load_symbol(handle, "libusb_get_bus_number")?,
         get_device_address: load_symbol(handle, "libusb_get_device_address")?,
         close: load_symbol(handle, "libusb_close")?,
@@ -190,46 +205,88 @@ fn read_attr(base: &Path, attr: &str) -> Option<String> {
     )
 }
 
-// Preserve explicit developer overrides; the settings switch alone can
-// never detach an arbitrary UVC device or a SuperSpeed interface.
+// MS2109 exposes no active endpoint at alt 0. Check the raw USB
+// descriptors for its streaming interface before detaching uvcvideo.
+fn iso_alt(descriptors: &[u8], size: usize) -> Option<u8> {
+    let mut rest = descriptors;
+    let mut alt = None;
+    while rest.len() >= 2 {
+        let n = usize::from(rest[0]);
+        if n < 2 || n > rest.len() {
+            return None;
+        }
+        let (d, next) = rest.split_at(n);
+        rest = next;
+        match d[1] {
+            4 if n >= 9 => alt = (d[2] == 1 && d[3] != 0 && d[5..7] == [14, 2]).then_some(d[3]),
+            5 if n >= 7
+                && alt.is_some()
+                && d[2] == STREAMING_ENDPOINT
+                && d[3] & 3 == 1
+                && d[6] == 1 =>
+            {
+                let w = u16::from_le_bytes([d[4], d[5]]);
+                if matches!((w, size), (0x1400, 3072) | (0x0c00, 2048)) {
+                    return alt;
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn ids(base: &Path) -> Option<(u16, u16)> {
+    let hex = |name| u16::from_str_radix(&read_attr(base, name)?, 16).ok();
+    Some((hex("idVendor")?, hex("idProduct")?))
+}
+
+pub(crate) fn supported(path: &Path) -> bool {
+    let Some(base) = usb_parent(path) else {
+        return false;
+    };
+    if read_attr(&base, "speed").as_deref() != Some("480")
+        || read_attr(&base, "bcdDevice").as_deref() != Some("2100")
+        || libusb_api().is_err()
+    {
+        return false;
+    }
+    match ids(&base) {
+        Some((0x534d, 0x2109)) => std::fs::read(base.join("descriptors"))
+            .is_ok_and(|d| iso_alt(&d, 3072).is_some() && iso_alt(&d, 2048).is_some()),
+        Some((DEFAULT_VID, DEFAULT_PID)) => {
+            let Some(port) = base.file_name().and_then(|s| s.to_str()) else {
+                return false;
+            };
+            let ep = base.join(format!("{port}:1.1/ep_83"));
+            read_attr(&ep, "type").as_deref() == Some("Bulk")
+                && read_attr(&ep, "wMaxPacketSize").as_deref() == Some("0200")
+        }
+        _ => false,
+    }
+}
+
 pub fn should_use(
     device_path: &Path,
     format: PixelFormat,
     resolution: Resolution,
     enabled: bool,
 ) -> bool {
-    let legacy = env_truthy("ONE_KVM_USB_BULK");
-    if format != PixelFormat::Mjpeg || !(enabled || legacy) {
+    if format != PixelFormat::Mjpeg {
         return false;
     }
-    if legacy && env_truthy("ONE_KVM_USB_BULK_FORCE") {
+    if env_truthy("ONE_KVM_USB_BULK")
+        && (env_truthy("ONE_KVM_USB_BULK_FORCE")
+            || usb_parent(device_path).and_then(|base| ids(&base)) == Some(configured_vid_pid()))
+    {
         return true;
     }
-    let Some(base) = usb_parent(device_path) else {
-        return false;
-    };
-    let read_hex = |name| u16::from_str_radix(&read_attr(&base, name)?, 16).ok();
-    let ids = configured_vid_pid();
-    if read_hex("idVendor") != Some(ids.0) || read_hex("idProduct") != Some(ids.1) {
-        return false;
-    }
-    if legacy {
-        return true;
-    }
-    let Some(port) = base.file_name().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    let ep = base.join(format!("{port}:1.1/ep_83"));
-    ids == (DEFAULT_VID, DEFAULT_PID)
-        && read_attr(&base, "speed").as_deref() == Some("480")
-        && read_attr(&base, "bcdDevice").as_deref() == Some("2100")
-        && read_attr(&ep, "type").as_deref() == Some("Bulk")
-        && read_attr(&ep, "wMaxPacketSize").as_deref() == Some("0200")
+    enabled
         && matches!(
             (resolution.width, resolution.height),
             (1920, 1080) | (1280, 720)
         )
-        && libusb_api().is_ok()
+        && supported(device_path)
 }
 
 fn frame_index_for(resolution: Resolution) -> Option<u8> {
@@ -263,6 +320,7 @@ struct FrameState {
     error: bool,
     fid: u8,
     sequence: u64,
+    sent: usize,
     buf: Vec<u8>,
 }
 
@@ -275,6 +333,7 @@ impl FrameState {
             error: false,
             fid: 0,
             sequence: 0,
+            sent: 0,
             buf: Vec::new(),
         }
     }
@@ -311,12 +370,31 @@ impl BulkParser {
         }
     }
 
+    fn process_iso(&mut self, packet: &[u8], status: c_int, events: &mut VecDeque<UsbBulkEvent>) {
+        if status != 0 {
+            self.frame.error = true;
+            return;
+        }
+        if packet.is_empty() {
+            return;
+        }
+        let n = usize::from(packet[0]);
+        if n < 2 || n > packet.len() {
+            self.frame.error = true;
+            return;
+        }
+        self.start_payload(&packet[..n], events);
+        self.process_payload_data(&packet[n..], false, events);
+        self.end_payload(events);
+    }
+
     fn process_urb(&mut self, data: &[u8], short: bool, events: &mut VecDeque<UsbBulkEvent>) {
         if !self.synced {
             self.try_sync(data, short, events);
-            return;
+        } else {
+            self.process_synced(data, short, events);
         }
-        self.process_synced(data, short, events);
+        self.flush_chunk(events);
     }
 
     fn try_sync(&mut self, data: &[u8], short: bool, events: &mut VecDeque<UsbBulkEvent>) {
@@ -465,6 +543,7 @@ impl BulkParser {
                 error: false,
                 fid,
                 sequence: 0,
+                sent: 0,
                 buf: Vec::new(),
             };
             return;
@@ -477,6 +556,7 @@ impl BulkParser {
             error: false,
             fid,
             sequence: self.next_sequence,
+            sent: 0,
             buf: Vec::with_capacity(220 * 1024),
         };
     }
@@ -491,7 +571,10 @@ impl BulkParser {
         if data.is_empty() || !frame.active || frame.skip || frame.error {
             return;
         }
-        let start = if frame.validated { frame.buf.len() } else { 0 };
+        if frame.buf.len().saturating_add(data.len()) > 8 * 1024 * 1024 {
+            frame.error = true;
+            return;
+        }
         frame.buf.extend_from_slice(data);
         if !frame.validated {
             if frame.buf.len() < 2 {
@@ -521,11 +604,18 @@ impl BulkParser {
                 self.payload_flags |= UVC_STREAM_EOF;
             }
         }
-        if frame.buf.len() > start {
+    }
+
+    // Batch ISO microframes into a single chunk per URB, flushing any
+    // complete frame before bytes belonging to the next frame.
+    fn flush_chunk(&mut self, events: &mut VecDeque<UsbBulkEvent>) {
+        let frame = &mut self.frame;
+        if frame.validated && !frame.error && frame.buf.len() > frame.sent {
             events.push_back(UsbBulkEvent::Chunk {
                 sequence: frame.sequence,
-                data: Bytes::copy_from_slice(&frame.buf[start..]),
+                data: Bytes::copy_from_slice(&frame.buf[frame.sent..]),
             });
+            frame.sent = frame.buf.len();
         }
     }
 
@@ -540,6 +630,7 @@ impl BulkParser {
         if !self.frame.active {
             return;
         }
+        self.flush_chunk(events);
         let frame = std::mem::replace(&mut self.frame, FrameState::idle());
         if frame.skip {
             return;
@@ -597,15 +688,32 @@ unsafe extern "C" fn bulk_callback(transfer: *mut LibusbTransfer) {
 
     let requested = transfer_ref.length.max(0) as usize;
     let actual = (transfer_ref.actual_length.max(0) as usize).min(requested);
-    if actual > 0 && !transfer_ref.buffer.is_null() {
-        let data = std::slice::from_raw_parts(transfer_ref.buffer, actual);
+    if (actual > 0 || transfer_ref.num_iso_packets > 0) && !transfer_ref.buffer.is_null() {
+        let data = std::slice::from_raw_parts(transfer_ref.buffer, requested);
         let BulkState {
             parser,
             events,
             failed,
             ..
         } = &mut *guard;
-        parser.process_urb(data, actual < requested, events);
+        if transfer_ref.num_iso_packets > 0 {
+            // libusb reports actual_length per packet, not for the whole URB.
+            // The buffer slots have fixed stride, even for empty packets.
+            let descriptors = std::slice::from_raw_parts(
+                std::ptr::addr_of!((*transfer).iso_packet_desc).cast::<IsoPacket>(),
+                ISO_PACKETS,
+            );
+            for (slot, desc) in data.chunks_exact(requested / ISO_PACKETS).zip(descriptors) {
+                if let Some(bytes) = slot.get(..desc.actual_length as usize) {
+                    parser.process_iso(bytes, desc.status, events);
+                } else {
+                    parser.frame.error = true;
+                }
+            }
+            parser.flush_chunk(events);
+        } else {
+            parser.process_urb(&data[..actual], actual < requested, events);
+        }
         // Keep memory bounded if the consumer temporarily stops draining.
         if events.len() > 4096 {
             while events.len() > 2048 {
@@ -660,23 +768,46 @@ impl UsbBulkCapture {
         if fps == 0 {
             return Err("capture fps must be non-zero".to_string());
         }
-        let (vid, pid) = configured_vid_pid();
-
+        let path = usb_parent(device_path).ok_or("USB video node disappeared")?;
+        let selected = ids(&path).ok_or("Missing USB identity")?;
+        let iso = selected == (0x534d, 0x2109);
+        let override_enabled = env_truthy("ONE_KVM_USB_BULK") && selected == configured_vid_pid();
+        if !supported(device_path) && !override_enabled {
+            return Err("Unsupported USB capture device".into());
+        }
+        let number = |attr| read_attr(&path, attr).and_then(|v| v.parse::<u8>().ok());
+        let bus = number("busnum").ok_or("Missing USB bus")?;
+        let addr = number("devnum").ok_or("Missing USB address")?;
+        let descriptors = if iso {
+            std::fs::read(path.join("descriptors")).map_err(|e| e.to_string())?
+        } else {
+            Vec::new()
+        };
         let mut ctx: *mut c_void = std::ptr::null_mut();
         let rc = unsafe { (api.init)(&mut ctx) };
         if rc < 0 {
             return Err(format!("libusb_init failed: {}", error_name(&api, rc)));
         }
 
-        let handle = unsafe { (api.open_device_with_vid_pid)(ctx, vid, pid) };
-        if handle.is_null() {
-            unsafe { (api.exit)(ctx) };
-            return Err(format!(
-                "USB device {:04x}:{:04x} not found for {}",
-                vid,
-                pid,
-                device_path.display()
-            ));
+        // Select by bus/address before opening. Identical cards share VID/PID.
+        let mut list = std::ptr::null_mut();
+        let mut handle = std::ptr::null_mut();
+        unsafe {
+            let count = (api.get_device_list)(ctx, &mut list);
+            if count >= 0 {
+                for i in 0..count as usize {
+                    let dev = *list.add(i);
+                    if (api.get_bus_number)(dev) == bus && (api.get_device_address)(dev) == addr {
+                        (api.open)(dev, &mut handle);
+                        break;
+                    }
+                }
+                (api.free_device_list)(list, 1);
+            }
+            if handle.is_null() {
+                (api.exit)(ctx);
+                return Err(format!("Cannot open USB device {bus}:{addr}"));
+            }
         }
 
         let mut capture = Self {
@@ -696,16 +827,12 @@ impl UsbBulkCapture {
             resolution,
         };
 
-        // VID/PID alone can open a different card when two are attached.
-        // Verify the selected video node before detaching any driver.
-        let device = unsafe { (capture.api.get_device)(handle) };
-        let bus = unsafe { (capture.api.get_bus_number)(device) };
-        let addr = unsafe { (capture.api.get_device_address)(device) };
-        let path = usb_parent(device_path).ok_or("USB video node disappeared")?;
-        if read_attr(&path, "busnum") != Some(bus.to_string())
-            || read_attr(&path, "devnum") != Some(addr.to_string())
+        if usb_parent(device_path).as_ref() != Some(&path)
+            || ids(&path) != Some(selected)
+            || number("busnum") != Some(bus)
+            || number("devnum") != Some(addr)
         {
-            return Err("USB address does not match selected video node".into());
+            return Err("USB device changed before claim".into());
         }
 
         capture.check(
@@ -752,14 +879,35 @@ impl UsbBulkCapture {
 
         capture.control(false, 2, &mut probe)?;
 
-        let urb_size = URB_BUFFER_SIZE.min(max_payload);
+        let (packets, urb_size) = if iso {
+            let alt = iso_alt(&descriptors, max_payload).ok_or("Unsupported ISO payload")?;
+            capture.check(
+                unsafe {
+                    (capture.api.set_interface_alt_setting)(
+                        capture.handle,
+                        STREAMING_INTERFACE,
+                        alt.into(),
+                    )
+                },
+                "set ISO alternate interface",
+            )?;
+            (ISO_PACKETS, ISO_PACKETS * max_payload)
+        } else {
+            (0, URB_BUFFER_SIZE.min(max_payload))
+        };
         let transfer_count = 8usize;
         info!(
-            "USB bulk capture: {}x{} @ {} fps, max_payload={}, urb_size={}, transfers={}",
-            resolution.width, resolution.height, fps, max_payload, urb_size, transfer_count
+            "USB {} capture: {}x{} @ {} fps, max_payload={}, urb_size={}, transfers={}",
+            if iso { "iso" } else { "bulk" },
+            resolution.width,
+            resolution.height,
+            fps,
+            max_payload,
+            urb_size,
+            transfer_count
         );
         for _ in 0..transfer_count {
-            let transfer = unsafe { (capture.api.alloc_transfer)(0) };
+            let transfer = unsafe { (capture.api.alloc_transfer)(packets as c_int) };
             if transfer.is_null() {
                 return Err("libusb_alloc_transfer failed".to_string());
             }
@@ -769,7 +917,11 @@ impl UsbBulkCapture {
             transfer_ref.dev_handle = capture.handle;
             transfer_ref.flags = 0;
             transfer_ref.endpoint = STREAMING_ENDPOINT;
-            transfer_ref.type_ = LIBUSB_TRANSFER_TYPE_BULK;
+            transfer_ref.type_ = if iso {
+                LIBUSB_TRANSFER_TYPE_ISO
+            } else {
+                LIBUSB_TRANSFER_TYPE_BULK
+            };
             transfer_ref.timeout = 0;
             transfer_ref.status = 0;
             transfer_ref.length = urb_size as c_int;
@@ -777,7 +929,19 @@ impl UsbBulkCapture {
             transfer_ref.callback = Some(bulk_callback);
             transfer_ref.user_data = Arc::as_ptr(&capture.state) as *mut c_void;
             transfer_ref.buffer = buffer_ptr;
-            transfer_ref.num_iso_packets = 0;
+            transfer_ref.num_iso_packets = packets as c_int;
+            // libusb_alloc_transfer allocated exactly this many trailing descriptors.
+            for i in 0..packets {
+                unsafe {
+                    std::ptr::addr_of_mut!((*transfer).iso_packet_desc)
+                        .cast::<IsoPacket>()
+                        .add(i)
+                        .write(IsoPacket {
+                            length: max_payload as u32,
+                            ..Default::default()
+                        });
+                }
+            }
             capture.buffers.push(buffer);
             capture.transfers.push(transfer);
         }
@@ -953,6 +1117,47 @@ mod tests {
             parser.process_urb(chunk, chunk.len() < 32, &mut events);
         }
         events.into_iter().collect()
+    }
+
+    #[test]
+    fn iso_alternate_setting_requires_matching_endpoint_and_packet_size() {
+        let d = [9, 4, 1, 3, 1, 14, 2, 0, 0, 7, 5, 0x83, 5, 0, 0x14, 1];
+        assert_eq!(iso_alt(&d, 3072), Some(3));
+        assert_eq!(iso_alt(&d, 2048), None);
+        assert_eq!(iso_alt(&d[..15], 3072), None);
+        let mut other = d;
+        other[11] = 0x82;
+        assert_eq!(iso_alt(&other, 3072), None);
+        other[11] = 0x83;
+        other[12] = 2;
+        assert_eq!(iso_alt(&other, 3072), None);
+    }
+
+    #[test]
+    fn iso_batches_packets_but_never_mixes_frames_after_packet_loss() {
+        let mut p = BulkParser::new(3072, 0);
+        let mut q = VecDeque::new();
+        p.process_iso(&payload(12, 0x8c, &[0xff, 0xd8]), 0, &mut q);
+        p.process_iso(&[], 0, &mut q);
+        p.process_iso(&payload(12, 0x8c, &[42]), 0, &mut q);
+        p.flush_chunk(&mut q);
+        assert!(matches!(
+            q.pop_front(),
+            Some(UsbBulkEvent::FrameStart { sequence: 1 })
+        ));
+        assert!(
+            matches!(q.pop_front(),Some(UsbBulkEvent::Chunk{data,..}) if data[..]==[255,216,42])
+        );
+        p.process_iso(&[], 1, &mut q);
+        p.process_iso(&payload(12, 0x8e, &[255, 217]), 0, &mut q);
+        assert!(matches!(
+            q.pop_front(),
+            Some(UsbBulkEvent::FrameAborted { sequence: 1 })
+        ));
+        p.process_iso(&payload(12, 0x8f, &[255, 216, 255, 217]), 0, &mut q);
+        assert!(
+            matches!(q.pop_back(),Some(UsbBulkEvent::FrameComplete{sequence:2,jpeg}) if jpeg==[255,216,255,217])
+        );
     }
 
     #[test]

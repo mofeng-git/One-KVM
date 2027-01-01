@@ -225,7 +225,6 @@ pub enum CapturePerformance {
 pub struct CaptureProfile {
     pub performance: CapturePerformance,
     pub quality: u8,
-    pub edid: Option<Vec<u8>>,
 }
 
 impl Default for CaptureProfile {
@@ -233,7 +232,6 @@ impl Default for CaptureProfile {
         Self {
             performance: CapturePerformance::Standard,
             quality: 75,
-            edid: None,
         }
     }
 }

@@ -35,7 +35,7 @@ impl Strategy {
     }
     fn validate(self, p: &Profile) -> Result<()> {
         validate(p)?;
-        if self != Self::A7 && (p.quality != 75 || p.edid.is_some()) {
+        if self != Self::A7 && p.quality != 75 {
             return Err(io::Error::other(
                 "Only performance mode is supported on MS213x",
             ));
@@ -71,30 +71,15 @@ pub(crate) fn supported(path: &Path) -> Option<&'static str> {
     let device = Device::find(path)?;
     let s = slot(&device.key);
     let _guard = s.lock();
-    device.check().ok()?;
-    Some(device.model)
-}
-
-fn validate_edid(data: &[u8]) -> Result<()> {
-    if data.len() != 256
-        || !data.starts_with(&[0, 255, 255, 255, 255, 255, 255, 0])
-        || data[18] != 1
-        || data[126] != 1
-        || data
-            .chunks_exact(128)
-            .any(|block| block.iter().fold(0u8, |sum, n| sum.wrapping_add(*n)) != 0)
-    {
-        return Err(io::Error::other("Invalid 256-byte EDID or checksum"));
+    if !device.can_tune() && !crate::video::capture::usb_bulk::supported(path) {
+        return None;
     }
-    Ok(())
+    Some(device.model)
 }
 
 pub(crate) fn validate(p: &Profile) -> Result<()> {
     if !(35..=85).contains(&p.quality) {
         return Err(io::Error::other("JPEG quality must be 35–85"));
-    }
-    if let Some(data) = &p.edid {
-        validate_edid(data)?
     }
     Ok(())
 }
@@ -137,7 +122,8 @@ pub(crate) struct Details {
     pub profile: Profile,
     pub model: &'static str,
     pub usb_version: u8,
-    pub current: Option<Vec<u8>>,
+    pub performance_supported: bool,
+    pub usb_low_latency_supported: bool,
     pub running: bool,
     pub applied: bool,
     pub error: Option<String>,
@@ -146,43 +132,34 @@ pub(crate) fn inspect(path: &Path) -> Result<Details> {
     let dev = Device::find(path).ok_or_else(|| io::Error::other("Capture device unavailable"))?;
     let s = slot(&dev.key);
     let state = s.lock();
-    let current = if dev.strategy == Strategy::A7 {
-        Some(dev.open()?.edid(None)?)
-    } else {
-        dev.check()?;
-        None
-    };
+    let performance_supported = dev.can_tune();
+    let usb_low_latency_supported = crate::video::capture::usb_bulk::supported(path);
+    if !performance_supported && !usb_low_latency_supported {
+        return Err(io::Error::other("No supported capture settings"));
+    }
     Ok(Details {
+        performance_supported,
+        usb_low_latency_supported,
         model: dev.model,
         usb_version: dev.strategy.usb_version(),
         key: dev.key,
         profile: state.profile.clone(),
-        current,
         running: state.running,
         applied: state.applied,
         error: state.error.clone(),
     })
 }
 
-// Return the previous RAM contents for rollback if the configuration cannot be saved.
-pub(crate) fn configure(
-    path: &Path,
-    key: &str,
-    p: &Profile,
-    write_edid: Option<&[u8]>,
-) -> Result<Option<Vec<u8>>> {
+pub(crate) fn configure(path: &Path, key: &str, p: &Profile) -> Result<()> {
     let dev = Device::find(path)
         .filter(|device| device.key == key)
         .ok_or_else(|| io::Error::other("Capture device changed"))?;
     let s = slot(key);
     let mut state = s.lock();
     dev.strategy.validate(p)?;
-    let previous = if let Some(bytes) = write_edid {
-        Some(dev.open()?.edid(Some(bytes))?)
-    } else {
-        dev.check()?;
-        None
-    };
+    if !dev.can_tune() {
+        return Err(io::Error::other("Unsupported capture tuning"));
+    }
     if p.performance != state.profile.performance
         || p.quality != state.profile.quality
         || state.error.is_some()
@@ -192,7 +169,7 @@ pub(crate) fn configure(
     }
     state.profile = p.clone();
     state.error = None;
-    Ok(previous)
+    Ok(())
 }
 
 pub(crate) struct Session {
@@ -222,12 +199,6 @@ impl Session {
         state.applied = false;
         state.error = None;
         device.strategy.validate(&state.profile).ok()?;
-        if let Some(edid) = &state.profile.edid {
-            if let Err(err) = device.open().and_then(|card| card.edid(Some(edid))) {
-                state.error = Some(err.to_string());
-                tracing::warn!("MS2109 EDID restore failed: {err}");
-            }
-        }
         drop(state);
         Some(Self {
             slot,
@@ -519,9 +490,6 @@ mod tests {
             assert!(strategy.validate(&profile).is_ok());
             profile.quality = 65;
             assert!(strategy.validate(&profile).is_err());
-            profile.quality = 75;
-            profile.edid = Some(test_edid());
-            assert!(strategy.validate(&profile).is_err());
         }
         assert_eq!(skip_budget(Mode::Standard, 4), 0);
         assert_eq!(skip_budget(Mode::Enhanced, 4), 1);
@@ -549,7 +517,6 @@ mod tests {
         let profile = Profile {
             performance: Mode::Enhanced,
             quality: 65,
-            edid: Some(test_edid()),
         };
         store
             .update(|c| {
@@ -613,28 +580,5 @@ mod tests {
         frame[76..140].copy_from_slice(&COMPACT[64..]);
         assert!(!matches_table(&frame, &ORIGINAL));
         assert!(!matches_table(&frame, &COMPACT));
-    }
-    fn test_edid() -> Vec<u8> {
-        let mut edid = vec![0u8; 256];
-        edid[1..7].fill(255);
-        edid[18] = 1;
-        edid[126] = 1;
-        edid[127] = 4;
-        edid[128] = 2;
-        edid[255] = 254;
-        edid
-    }
-    #[test]
-    fn verify_both_edid_blocks_and_length() {
-        let mut edid = test_edid();
-        assert!(validate_edid(&edid).is_ok());
-        for n in [0, 128, 255] {
-            assert!(validate_edid(&edid[..n]).is_err())
-        }
-        for i in 0..256 {
-            edid[i] ^= 1;
-            assert!(validate_edid(&edid).is_err());
-            edid[i] ^= 1;
-        }
     }
 }

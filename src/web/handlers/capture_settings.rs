@@ -47,14 +47,13 @@ pub(crate) async fn save(
     Json(req): Json<Request>,
 ) -> Result<Json<bool>> {
     let device = path(&req.device)?;
-    ms21xx::validate(&req.profile).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let profile = req.profile;
+    ms21xx::validate(&profile).map_err(|e| AppError::BadRequest(e.to_string()))?;
     let guard = crate::runtime::try_apply_lock(&state.config_apply_locks.video, "video")?;
     // Finish persistence or rollback even if the browser disconnects during a mode change.
     tokio::spawn(async move {
         let _guard = guard;
-        let Request {
-            key, mut profile, ..
-        } = req;
+        let key = req.key;
         let old = state
             .config
             .get()
@@ -62,20 +61,13 @@ pub(crate) async fn save(
             .get(&key)
             .cloned()
             .unwrap_or_default();
-        // An older browser tab changing only performance must not overwrite EDID.
-        let imported = profile.edid.clone();
-        if imported.is_none() {
-            profile.edid = old.edid.clone();
-        }
         let apply_path = device.clone();
         let id = key.clone();
         let next = profile.clone();
-        let previous = tokio::task::spawn_blocking(move || {
-            ms21xx::configure(&apply_path, &id, &next, imported.as_deref())
-        })
-        .await
-        .map_err(failure)?
-        .map_err(failure)?;
+        tokio::task::spawn_blocking(move || ms21xx::configure(&apply_path, &id, &next))
+            .await
+            .map_err(failure)?
+            .map_err(failure)?;
         if let Err(e) = state
             .config
             .update(|config| {
@@ -87,12 +79,10 @@ pub(crate) async fn save(
             })
             .await
         {
-            tokio::task::spawn_blocking(move || {
-                ms21xx::configure(&device, &key, &old, previous.as_deref())
-            })
-            .await
-            .map_err(failure)?
-            .map_err(failure)?;
+            tokio::task::spawn_blocking(move || ms21xx::configure(&device, &key, &old))
+                .await
+                .map_err(failure)?
+                .map_err(failure)?;
             return Err(e);
         }
         Ok(Json(true))
