@@ -166,7 +166,7 @@ async fn main() -> anyhow::Result<()> {
                 .and_then(|path| {
                     devices
                         .iter()
-                        .find(|device| crate::video::device::same_device_path(&device.path, path))
+                        .find(|device| one_kvm::video::device::same_device_path(&device.path, path))
                 })
                 .or_else(|| {
                     devices.iter().find(|device| {
