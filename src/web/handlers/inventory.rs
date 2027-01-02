@@ -10,6 +10,7 @@ pub struct DeviceList {
 
 #[derive(Serialize)]
 pub struct VideoDevice {
+    pub tuning_model: Option<&'static str>,
     pub path: String,
     pub name: String,
     pub driver: String,
@@ -92,42 +93,60 @@ fn extract_usb_bus_from_bus_info(bus_info: &str) -> Option<String> {
 pub async fn list_devices(State(state): State<Arc<AppState>>) -> Json<DeviceList> {
     // Detect video devices
     let video_devices = match state.stream_manager.list_devices().await {
-        Ok(devices) => devices
-            .into_iter()
-            .map(|d| {
-                // Extract USB bus from bus_info (e.g., "usb-0000:00:14.0-1" -> "1")
-                // or "usb-xhci-hcd.0-1.2" -> "1.2"
-                let usb_bus = extract_usb_bus_from_bus_info(&d.bus_info);
-                VideoDevice {
-                    path: d.path.to_string_lossy().to_string(),
-                    name: d.name,
-                    driver: d.driver,
-                    formats: d
-                        .formats
-                        .iter()
-                        .map(|f| VideoFormat {
-                            format: format!("{}", f.format),
-                            description: f.description.clone(),
-                            resolutions: f
-                                .resolutions
-                                .iter()
-                                .map(|r| VideoResolution {
-                                    width: r.width,
-                                    height: r.height,
-                                    fps: r.fps.clone(),
-                                })
-                                .collect(),
-                        })
-                        .collect(),
-                    usb_bus,
-                    has_signal: d.has_signal,
-                    control_mode: d.control_mode,
-                    input_status: d.input_status,
-                    bridge_kind: d.bridge_kind.clone(),
-                    edid_supported: crate::video::edid::supported_for_device(&d.path, d.bridge_kind.as_deref()),
-                }
-            })
-            .collect(),
+        Ok(devices) => tokio::task::spawn_blocking(move || {
+            devices
+                .into_iter()
+                .map(|d| {
+                    // Extract USB bus from bus_info (e.g., "usb-0000:00:14.0-1" -> "1")
+                    // or "usb-xhci-hcd.0-1.2" -> "1.2"
+                    let usb_bus = extract_usb_bus_from_bus_info(&d.bus_info);
+                    VideoDevice {
+                        #[cfg(target_os = "linux")]
+                        tuning_model: if d.driver == "uvcvideo" {
+                            crate::video::ms21xx::supported(&d.path)
+                        } else {
+                            None
+                        },
+                        #[cfg(not(target_os = "linux"))]
+                        tuning_model: None,
+                        path: d.path.to_string_lossy().to_string(),
+                        name: d.name,
+                        driver: d.driver,
+                        formats: d
+                            .formats
+                            .iter()
+                            .map(|f| VideoFormat {
+                                format: format!("{}", f.format),
+                                description: f.description.clone(),
+                                resolutions: f
+                                    .resolutions
+                                    .iter()
+                                    .map(|r| VideoResolution {
+                                        width: r.width,
+                                        height: r.height,
+                                        fps: r.fps.clone(),
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
+                        usb_bus,
+                        has_signal: d.has_signal,
+                        control_mode: d.control_mode,
+                        input_status: d.input_status,
+                        edid_supported: crate::video::edid::supported_for_device(
+                            &d.path,
+                            d.bridge_kind.as_deref(),
+                        ),
+                        bridge_kind: d.bridge_kind,
+                    }
+                })
+                .collect()
+        })
+        .await
+        .unwrap_or_else(|err| {
+            warn!(%err, "Video settings probe failed");
+            Vec::new()
+        }),
         Err(e) => {
             warn!(error = %e, "Video device enumeration failed; returning empty video list for /api/devices");
             vec![]
@@ -177,7 +196,10 @@ pub async fn list_devices(State(state): State<Arc<AppState>>) -> Json<DeviceList
 }
 
 #[cfg(unix)]
-fn validated_video_node(path: &str, sysfs_root: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(super) fn validated_video_node(
+    path: &str,
+    sysfs_root: &std::path::Path,
+) -> Option<std::path::PathBuf> {
     let path = std::path::Path::new(path);
     let name = path.file_name()?.to_str()?;
     if path.parent() != Some(std::path::Path::new("/dev"))

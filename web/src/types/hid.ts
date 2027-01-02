@@ -30,6 +30,14 @@ export interface HidConsumerEvent {
 export const MSG_KEYBOARD = 0x01
 export const MSG_MOUSE = 0x02
 export const MSG_CONSUMER = 0x03
+export const MSG_GAMEPAD = 0x04
+export const MSG_KEYBOARD_BATCH = 0x05
+
+export interface HidKeyboardBatchStroke {
+  type: 'down' | 'up'
+  key: CanonicalKey
+  modifier?: number
+}
 
 // Keyboard event types
 export const KB_EVENT_DOWN = 0x00
@@ -59,6 +67,37 @@ export function encodeKeyboardEvent(event: HidKeyboardEvent): ArrayBuffer {
 
   view.setUint8(3, (event.modifier ?? 0) & 0xff)
 
+  return buffer
+}
+
+/** Encode a sequence of keyboard strokes as one atomic binary message */
+export function encodeKeyboardBatch(strokes: HidKeyboardBatchStroke[]): ArrayBuffer {
+  if (strokes.length === 0 || strokes.length > 64) {
+    throw new Error('Keyboard batch must contain 1 to 64 strokes')
+  }
+  const buffer = new ArrayBuffer(2 + strokes.length * 3)
+  const view = new DataView(buffer)
+  view.setUint8(0, MSG_KEYBOARD_BATCH)
+  view.setUint8(1, strokes.length)
+  let offset = 2
+  for (const stroke of strokes) {
+    view.setUint8(offset, stroke.type === 'down' ? KB_EVENT_DOWN : KB_EVENT_UP)
+    view.setUint8(offset + 1, canonicalKeyToHidUsage(stroke.key) & 0xff)
+    view.setUint8(offset + 2, (stroke.modifier ?? 0) & 0xff)
+    offset += 3
+  }
+  return buffer
+}
+
+/** Encode a 10-byte HID gamepad report to binary format (11 bytes) */
+export function encodeGamepadReport(report: Uint8Array): ArrayBuffer {
+  if (report.length !== 10) {
+    throw new Error('Gamepad report must be 10 bytes')
+  }
+  const buffer = new ArrayBuffer(11)
+  const bytes = new Uint8Array(buffer)
+  bytes[0] = MSG_GAMEPAD
+  bytes.set(report, 1)
   return buffer
 }
 

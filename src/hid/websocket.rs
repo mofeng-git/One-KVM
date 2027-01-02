@@ -1,4 +1,4 @@
-//! MJPEG mode: HID over WebSocket — same binary framing as [`super::datachannel`] (`0x01`/`0x02`/`0x03`; layout detailed there).
+//! MJPEG mode: HID over WebSocket — same binary framing as [`super::datachannel`] (`0x01`/`0x02`/`0x03`/`0x04`/`0x05`; layout detailed there).
 
 use axum::{
     extract::{

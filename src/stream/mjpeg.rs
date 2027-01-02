@@ -1,4 +1,5 @@
 use arc_swap::ArcSwap;
+use bytes::Bytes;
 use parking_lot::Mutex as ParkingMutex;
 use parking_lot::RwLock as ParkingRwLock;
 use std::collections::{HashMap, VecDeque};
@@ -114,9 +115,19 @@ impl Default for AutoPauseConfig {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum LiveFrameEvent {
+    Start { sequence: u64 },
+    Chunk { sequence: u64, data: Bytes },
+    End { sequence: u64, valid: bool },
+    Offline,
+}
+
 pub struct MjpegStreamHandler {
     current_frame: ArcSwap<Option<VideoFrame>>,
     frame_notify: broadcast::Sender<()>,
+    live_tx: broadcast::Sender<LiveFrameEvent>,
+    live_active: AtomicBool,
     online: AtomicBool,
     sequence: AtomicU64,
     clients: ParkingRwLock<HashMap<ClientId, ClientSession>>,
@@ -136,9 +147,12 @@ impl MjpegStreamHandler {
 
     pub fn with_drop_limit(max_drop: u64) -> Self {
         let (frame_notify, _) = broadcast::channel(16);
+        let (live_tx, _) = broadcast::channel(512);
         Self {
             current_frame: ArcSwap::from_pointee(None),
             frame_notify,
+            live_tx,
+            live_active: AtomicBool::new(false),
             online: AtomicBool::new(false),
             sequence: AtomicU64::new(0),
             clients: ParkingRwLock::new(HashMap::new()),
@@ -315,11 +329,63 @@ impl MjpegStreamHandler {
 
     pub fn set_offline(&self) {
         self.online.store(false, Ordering::SeqCst);
+        let _ = self.live_tx.send(LiveFrameEvent::Offline);
         let _ = self.frame_notify.send(());
     }
 
     pub fn set_online(&self) {
         self.online.store(true, Ordering::SeqCst);
+    }
+
+    pub fn set_live_active(&self, active: bool) {
+        let previous = self.live_active.swap(active, Ordering::SeqCst);
+        if previous && !active {
+            let _ = self.live_tx.send(LiveFrameEvent::Offline);
+        }
+    }
+
+    pub fn is_live_active(&self) -> bool {
+        self.live_active.load(Ordering::SeqCst)
+    }
+
+    pub fn subscribe_live(&self) -> broadcast::Receiver<LiveFrameEvent> {
+        self.live_tx.subscribe()
+    }
+
+    pub fn begin_live_frame(&self, sequence: u64) {
+        if self.is_live_active() {
+            let _ = self.live_tx.send(LiveFrameEvent::Start { sequence });
+        }
+    }
+
+    pub fn push_live_chunk(&self, sequence: u64, data: Bytes) {
+        if self.is_live_active() {
+            let _ = self.live_tx.send(LiveFrameEvent::Chunk { sequence, data });
+        }
+    }
+
+    pub fn finish_live_frame(&self, frame: VideoFrame) {
+        let sequence = frame.sequence;
+        // Notify live HTTP clients before updating the shared frame slot.  The
+        // multipart trailer is what lets browsers commit the image; duplicate
+        // frame detection and hashing in update_frame must not sit in front of
+        // that display path.
+        if self.is_live_active() {
+            let _ = self.live_tx.send(LiveFrameEvent::End {
+                sequence,
+                valid: true,
+            });
+        }
+        self.update_frame(frame);
+    }
+
+    pub fn abort_live_frame(&self, sequence: u64) {
+        if self.is_live_active() {
+            let _ = self.live_tx.send(LiveFrameEvent::End {
+                sequence,
+                valid: false,
+            });
+        }
     }
 
     pub fn is_online(&self) -> bool {

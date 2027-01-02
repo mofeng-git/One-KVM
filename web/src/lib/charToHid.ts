@@ -124,12 +124,145 @@ export function charToKey(char: string): CharKeyMapping | null {
   return charToKeyMap[char] ?? null
 }
 
+export type PasteRemoteOs = 'none' | 'windows' | 'macos' | 'linux'
+
+export interface HidKeyStroke {
+  type: 'down' | 'up'
+  key: CanonicalKey
+  modifier: number
+}
+
+const MOD_CTRL = 0x01
+const MOD_SHIFT = 0x02
+const MOD_ALT = 0x04
+
+const hexKeys: Record<string, CanonicalKey> = {
+  '0': keys.Digit0,
+  '1': keys.Digit1,
+  '2': keys.Digit2,
+  '3': keys.Digit3,
+  '4': keys.Digit4,
+  '5': keys.Digit5,
+  '6': keys.Digit6,
+  '7': keys.Digit7,
+  '8': keys.Digit8,
+  '9': keys.Digit9,
+  a: keys.KeyA,
+  b: keys.KeyB,
+  c: keys.KeyC,
+  d: keys.KeyD,
+  e: keys.KeyE,
+  f: keys.KeyF,
+}
+
+const numpadKeys: Record<string, CanonicalKey> = {
+  '0': keys.Numpad0,
+  '1': keys.Numpad1,
+  '2': keys.Numpad2,
+  '3': keys.Numpad3,
+  '4': keys.Numpad4,
+  '5': keys.Numpad5,
+  '6': keys.Numpad6,
+  '7': keys.Numpad7,
+  '8': keys.Numpad8,
+  '9': keys.Numpad9,
+}
+
+function tap(key: CanonicalKey, modifier: number, heldAfter = modifier): HidKeyStroke[] {
+  return [
+    { type: 'down', key, modifier },
+    { type: 'up', key, modifier: heldAfter },
+  ]
+}
+
+function unicodeHex(codePoint: number, remoteOs: Exclude<PasteRemoteOs, 'none'>): string | null {
+  // Control characters cannot be entered through Unicode input methods.
+  if (codePoint < 0x20 || codePoint === 0x7f || codePoint > 0x10ffff) return null
+  if (remoteOs === 'linux') return codePoint.toString(16)
+  // Windows Alt+hex and macOS Unicode Hex Input handle BMP code units (4 digits).
+  if (codePoint > 0xffff) return null
+  return codePoint.toString(16).padStart(4, '0')
+}
+
+function buildUnicodeSequence(
+  char: string,
+  remoteOs: Exclude<PasteRemoteOs, 'none'>,
+): HidKeyStroke[] | null {
+  const codePoint = char.codePointAt(0)
+  if (codePoint === undefined) return null
+  const hex = unicodeHex(codePoint, remoteOs)
+  if (!hex) return null
+
+  if (remoteOs === 'windows') {
+    const strokes: HidKeyStroke[] = [
+      { type: 'down', key: keys.AltLeft, modifier: MOD_ALT },
+      ...tap(keys.NumpadAdd, MOD_ALT),
+    ]
+    for (const digit of hex) {
+      // Hold only Alt through the entire sequence. Ctrl causes Windows
+      // to skip hex letters, producing a different character.
+      const isDigit = /^\d$/.test(digit)
+      const key = isDigit ? numpadKeys[digit] : hexKeys[digit]
+      if (!key) return null
+      strokes.push(...tap(key, MOD_ALT))
+    }
+    strokes.push({ type: 'up', key: keys.AltLeft, modifier: 0 })
+    return strokes
+  }
+
+  if (remoteOs === 'macos') {
+    const strokes: HidKeyStroke[] = [
+      { type: 'down', key: keys.AltLeft, modifier: MOD_ALT },
+    ]
+    for (const digit of hex) {
+      const key = hexKeys[digit]
+      if (!key) return null
+      strokes.push(...tap(key, MOD_ALT))
+    }
+    strokes.push({ type: 'up', key: keys.AltLeft, modifier: 0 })
+    return strokes
+  }
+
+  const strokes: HidKeyStroke[] = [
+    { type: 'down', key: keys.ControlLeft, modifier: MOD_CTRL },
+    { type: 'down', key: keys.ShiftLeft, modifier: MOD_CTRL | MOD_SHIFT },
+    ...tap(keys.KeyU, MOD_CTRL | MOD_SHIFT),
+    { type: 'up', key: keys.ShiftLeft, modifier: MOD_CTRL },
+    { type: 'up', key: keys.ControlLeft, modifier: 0 },
+  ]
+  for (const digit of hex) {
+    const key = hexKeys[digit]
+    if (!key) return null
+    strokes.push(...tap(key, 0))
+  }
+  strokes.push(...tap(keys.Space, 0))
+  return strokes
+}
+
+/**
+ * Build the physical HID key sequence for a character.
+ * Falls back to the target OS Unicode input method for characters outside
+ * the US keyboard layout when a remote OS is selected.
+ */
+export function buildKeySequence(
+  char: string,
+  remoteOs: PasteRemoteOs = 'none',
+): HidKeyStroke[] | null {
+  const mapping = charToKey(char)
+  if (mapping) {
+    const modifier = mapping.shift ? MOD_SHIFT : 0
+    return tap(mapping.key, modifier, 0)
+  }
+  if (remoteOs === 'none') return null
+  return buildUnicodeSequence(char, remoteOs)
+}
+
 /**
  * Check if a character can be typed via HID
  * @param char - Single character to check
  */
-export function isTypableChar(char: string): boolean {
-  return charToKey(char) !== null
+export function isTypableChar(char: string, remoteOs: PasteRemoteOs = 'none'): boolean {
+  return buildKeySequence(char, remoteOs) !== null
 }
 
 /**
@@ -137,7 +270,7 @@ export function isTypableChar(char: string): boolean {
  * @param text - Text to analyze
  * @returns Object with total, typable, and untypable character counts
  */
-export function analyzeText(text: string): {
+export function analyzeText(text: string, remoteOs: PasteRemoteOs = 'none'): {
   total: number
   typable: number
   untypable: number
@@ -148,7 +281,7 @@ export function analyzeText(text: string): {
   let untypable = 0
 
   for (const char of text) {
-    if (isTypableChar(char)) {
+    if (isTypableChar(char, remoteOs)) {
       typable++
     } else {
       untypable++
@@ -159,7 +292,7 @@ export function analyzeText(text: string): {
   }
 
   return {
-    total: text.length,
+    total: typable + untypable,
     typable,
     untypable,
     untypableChars,

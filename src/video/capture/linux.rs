@@ -67,6 +67,7 @@ impl BridgeContext {
 
 /// V4L2 capture stream backed by v4l2r ioctl.
 pub struct CaptureStream {
+    tuning: Option<crate::video::ms21xx::Session>,
     fd: File,
     queue: QueueType,
     resolution: Resolution,
@@ -77,10 +78,45 @@ pub struct CaptureStream {
     mappings: Vec<Vec<PlaneMapping>>,
     subdev_fd: Option<File>,
     bridge_kind: Option<CsiBridgeKind>,
+    full_range: bool,
     native_hdmirx_state: Option<NativeHdmirxState>,
     native_hdmirx_next_state_check: Option<Instant>,
     #[cfg(feature = "rkmpp")]
     dma_layout_bytes: Option<usize>,
+}
+
+// Nonblocking DQBUF only. Requeue every discarded buffer and retain the
+// last usable one. Bound the work even when new frames keep arriving.
+fn newest_ready(
+    mut selected: V4l2Buffer,
+    budget: usize,
+    mut dequeue: impl FnMut() -> std::result::Result<V4l2Buffer, CaptureReadError>,
+    mut requeue: impl FnMut(u32) -> io::Result<()>,
+) -> std::result::Result<V4l2Buffer, CaptureReadError> {
+    for _ in 0..budget {
+        let next = match dequeue() {
+            Ok(next) => next,
+            Err(CaptureReadError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => break,
+            Err(e) => {
+                requeue(selected.index())?;
+                return Err(e);
+            }
+        };
+        let discarded = if next.has_error() || *next.get_first_plane().bytesused == 0 {
+            next
+        } else {
+            std::mem::replace(&mut selected, next)
+        };
+        if let Err(e) = requeue(discarded.index()) {
+            let _ = requeue(selected.index());
+            return Err(e.into());
+        }
+    }
+    if selected.has_error() || *selected.get_first_plane().bytesused == 0 {
+        requeue(selected.index())?;
+        return Err(io::Error::from(io::ErrorKind::WouldBlock).into());
+    }
+    Ok(selected)
 }
 
 fn open_capture_device(path: &Path) -> io::Result<File> {
@@ -292,9 +328,10 @@ impl CaptureStream {
                 None => actual_resolution.width,
             });
 
+        let mut fps_matched = false;
         if fps > 0 {
             match set_fps(&fd, queue, fps) {
-                Ok(()) => {}
+                Ok(matched) => fps_matched = matched,
                 Err(ioctl::GParmError::IoctlError(err))
                     if matches!(err, Errno::ENOTTY | Errno::ENOSYS | Errno::EOPNOTSUPP) => {}
                 Err(e) => warn!("Failed to set hardware FPS: {}", e),
@@ -357,7 +394,14 @@ impl CaptureStream {
             .minimum_bytes()
         });
 
+        // RK628 outputs full-range YUV on rkcif (V4L2 reports DEFAULT quantization).
+        let full_range = match std::env::var("ONE_KVM_CAPTURE_FULL_RANGE").ok().as_deref() {
+            Some("1") | Some("true") | Some("yes") => true,
+            Some("0") | Some("false") | Some("no") => false,
+            _ => bridge.kind == Some(CsiBridgeKind::Rk628),
+        };
         let mut stream = Self {
+            tuning: None,
             fd,
             queue,
             resolution: actual_resolution,
@@ -368,6 +412,7 @@ impl CaptureStream {
             mappings,
             subdev_fd: subdev_fd_opt,
             bridge_kind: bridge.kind,
+            full_range,
             native_hdmirx_state,
             native_hdmirx_next_state_check,
             #[cfg(feature = "rkmpp")]
@@ -379,6 +424,14 @@ impl CaptureStream {
             .map_err(|e| AppError::VideoError(format!("Failed to start capture stream: {}", e)))?;
 
         if caps.driver.eq_ignore_ascii_case("uvcvideo") {
+            stream.tuning = crate::video::ms21xx::Session::new(
+                device_path.as_ref(),
+                (actual_format == PixelFormat::Mjpeg
+                    && actual_resolution == Resolution::HD1080
+                    && fps_matched)
+                    .then_some(fps),
+                matches!(actual_format, PixelFormat::Mjpeg | PixelFormat::Yuyv),
+            );
             let warmup_frames = std::env::var("ONE_KVM_UVC_WARMUP_FRAMES")
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
@@ -435,6 +488,8 @@ impl CaptureStream {
             return None;
         }
         let raw = ioctl::g_fmt::<v4l2r::bindings::v4l2_format>(&self.fd, self.queue).ok()?;
+        let full_range_quantization =
+            u32::from(v4l2r::bindings::v4l2_quantization_V4L2_QUANTIZATION_FULL_RANGE);
         // The queue determines which member of fmt is initialized by G_FMT.
         unsafe {
             match self.queue {
@@ -443,7 +498,11 @@ impl CaptureStream {
                     Some(DmaV4l2Color {
                         colorspace: pix.colorspace,
                         ycbcr_encoding: pix.__bindgen_anon_1.ycbcr_enc,
-                        quantization: pix.quantization,
+                        quantization: if self.full_range {
+                            full_range_quantization
+                        } else {
+                            pix.quantization
+                        },
                         transfer: pix.xfer_func,
                     })
                 }
@@ -452,7 +511,11 @@ impl CaptureStream {
                     Some(DmaV4l2Color {
                         colorspace: pix.colorspace,
                         ycbcr_encoding: u32::from(pix.__bindgen_anon_1.ycbcr_enc),
-                        quantization: u32::from(pix.quantization),
+                        quantization: if self.full_range {
+                            full_range_quantization
+                        } else {
+                            u32::from(pix.quantization)
+                        },
                         transfer: u32::from(pix.xfer_func),
                     })
                 }
@@ -515,6 +578,67 @@ impl CaptureStream {
     }
 
     fn dequeue_buffer(&mut self) -> std::result::Result<V4l2Buffer, CaptureReadError> {
+        let Some(tuning) = &mut self.tuning else {
+            return self.dequeue_raw();
+        };
+        let mut flush = if tuning.update() {
+            tuning.transition_frames(self.mappings.len())
+        } else {
+            0
+        };
+        let budget = tuning.skip_budget(self.mappings.len());
+        if budget > 0 {
+            return newest_ready(
+                self.dequeue_raw()?,
+                budget,
+                || self.dequeue_now(),
+                |index| {
+                    self.queue_buffer(index)
+                        .map_err(|e| io::Error::other(e.to_string()))
+                },
+            );
+        }
+        let repair_eof = tuning.repair_eof();
+        if flush == 0 && !tuning.verifying() && !repair_eof {
+            return self.dequeue_raw();
+        }
+        loop {
+            let mut buffer = self.dequeue_raw()?;
+            let index = buffer.as_v4l2_buffer().index as usize;
+            let plane = self
+                .mappings
+                .get(index)
+                .and_then(|planes| planes.first())
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "Invalid capture buffer index")
+                })?;
+            if flush == 0 {
+                let n = *buffer.get_first_plane().bytesused as usize;
+                let mut jpeg = plane.get(..n).unwrap_or_default();
+                if repair_eof
+                    && !buffer.has_error()
+                    && crate::video::ms21xx::appended_eof(jpeg).is_some()
+                {
+                    jpeg = &jpeg[..n - 12];
+                    *buffer.get_first_plane_mut().bytesused = jpeg.len() as u32;
+                }
+                if self
+                    .tuning
+                    .as_mut()
+                    .unwrap()
+                    .accept(if buffer.has_error() { &[] } else { jpeg })
+                {
+                    return Ok(buffer);
+                }
+            } else {
+                flush -= 1;
+            }
+            self.queue_buffer(index as u32)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+        }
+    }
+
+    fn dequeue_raw(&mut self) -> std::result::Result<V4l2Buffer, CaptureReadError> {
         self.wait_ready()?;
 
         // Several vendor BSPs update G_FMT/DV timings without making the
@@ -535,6 +659,10 @@ impl CaptureStream {
             }
         }
 
+        self.dequeue_now()
+    }
+
+    fn dequeue_now(&self) -> std::result::Result<V4l2Buffer, CaptureReadError> {
         let dqbuf: V4l2Buffer =
             ioctl::dqbuf(&self.fd, self.queue, MemoryType::Mmap).map_err(|error| {
                 let message = error.to_string();
@@ -652,8 +780,11 @@ impl CaptureStream {
         // A fresh export object forces a fresh device mapping of this completed
         // frame. Reuse the actual capture allocation, not a stale attachment.
         // Reuse the MPP imports from export_dmabufs() by default. Set
-        // ONE_KVM_DMABUF_REUSE=0 to refresh attachments on older BSPs.
-        let fresh_fd = if !native_hdmi && !reuse_uvc_dma_imports() {
+        // ONE_KVM_DMABUF_REUSE=0 to refresh attachments on older UVC BSPs.
+        // CSI bridges (RK628/rkcif) expose coherent GEM buffers imported once
+        // at encoder startup; re-exporting per frame can corrupt macroblock
+        // rows on 2K/4K streams.
+        let fresh_fd = if !native_hdmi && self.bridge_kind.is_none() && !reuse_uvc_dma_imports() {
             Some(
                 ioctl::expbuf(
                     &self.fd,
@@ -968,6 +1099,7 @@ mod dma_lease_tests {
 
 impl Drop for CaptureStream {
     fn drop(&mut self) {
+        drop(self.tuning.take());
         // Release ordering matters on rkcif: a subsequent open()/S_FMT from a
         // freshly-constructed stream returns EBUSY if the previous capture has
         // not fully relinquished its buffers.  Mirror the ustreamer teardown
@@ -1197,7 +1329,7 @@ fn dv_timings_fps_from_scalars(
     Some(pixelclock as f64 / denom as f64)
 }
 
-fn set_fps(fd: &File, queue: QueueType, fps: u32) -> std::result::Result<(), ioctl::GParmError> {
+fn set_fps(fd: &File, queue: QueueType, fps: u32) -> std::result::Result<bool, ioctl::GParmError> {
     let mut params = unsafe { std::mem::zeroed::<v4l2_streamparm>() };
     params.type_ = queue as u32;
     params.parm = v4l2_streamparm__bindgen_ty_1 {
@@ -1210,14 +1342,77 @@ fn set_fps(fd: &File, queue: QueueType, fps: u32) -> std::result::Result<(), ioc
         },
     };
 
-    let _actual: v4l2_streamparm = ioctl::s_parm(fd, params)?;
-    Ok(())
+    let actual: v4l2_streamparm = ioctl::s_parm(fd, params)?;
+    // SAFETY: the stream parameter union is initialized for the capture queue.
+    let interval = unsafe { actual.parm.capture.timeperframe };
+    Ok(
+        interval.numerator != 0
+            && interval.numerator.checked_mul(fps) == Some(interval.denominator),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{append_capture_plane, open_capture_device, DvTimingsSignature, NativeHdmirxState};
     use crate::video::format::PixelFormat;
+
+    #[test]
+    fn superspeed_drains_only_ready_buffers_and_requeues_skipped_frames() {
+        use super::{newest_ready, CaptureReadError, MemoryType, QueueType, V4l2Buffer};
+        use std::io;
+        let frame = |index| {
+            let mut b = V4l2Buffer::new(QueueType::VideoCapture, index, MemoryType::Mmap);
+            *b.get_first_plane_mut().bytesused = 1024;
+            b
+        };
+        for (budget, expected, skipped) in [(0, 0, vec![]), (1, 1, vec![0]), (4, 3, vec![0, 2, 1])]
+        {
+            let mut bad = frame(2);
+            bad.add_flags(v4l2r::ioctl::BufferFlags::ERROR);
+            let mut ready = [frame(1), bad, frame(3)].into_iter();
+            let mut returned = Vec::new();
+            let selected = newest_ready(
+                frame(0),
+                budget,
+                || {
+                    ready
+                        .next()
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::WouldBlock).into())
+                },
+                |index| {
+                    returned.push(index);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(selected.index(), expected);
+            assert_eq!(returned, skipped);
+        }
+        let mut returned = Vec::new();
+        let result = newest_ready(
+            frame(0),
+            2,
+            || Err(CaptureReadError::SourceChanged),
+            |index| {
+                returned.push(index);
+                Ok(())
+            },
+        );
+        assert!(matches!(result, Err(CaptureReadError::SourceChanged)));
+        assert_eq!(returned, [0]);
+        returned.clear();
+        let result = newest_ready(
+            frame(0),
+            1,
+            || Ok(frame(1)),
+            |index| {
+                returned.push(index);
+                Err(io::Error::other("queue failed"))
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(returned, [0, 1]);
+    }
 
     #[test]
     fn capture_planes_append_without_stale_bytes_or_reallocation() {

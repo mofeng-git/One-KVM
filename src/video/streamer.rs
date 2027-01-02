@@ -12,12 +12,13 @@ use tokio::sync::RwLock;
 use tracing::{debug, error, info, trace, warn};
 
 use super::device::{
-    bridge as csi_bridge, enumerate_devices, find_best_device, is_csi_hdmi_bridge,
-    parse_bridge_kind, resolve_video_input_config, select_recovery_device, VideoControlMode,
+    bridge as csi_bridge, enumerate_devices, is_csi_hdmi_bridge, parse_bridge_kind,
+    resolve_video_input_config, select_capture_device, select_recovery_device, VideoControlMode,
     VideoDevice, VideoDeviceInfo, VideoDeviceRecoveryHint,
 };
 use super::format::{PixelFormat, Resolution};
 use super::frame::{FrameBuffer, FrameBufferPool, VideoFrame};
+use crate::config::round_video_fps;
 use crate::error::{AppError, Result};
 use crate::events::{EventBus, StreamKind, SystemEvent};
 use crate::stream::MjpegStreamHandler;
@@ -170,8 +171,11 @@ pub struct Streamer {
     current_device: RwLock<Option<VideoDeviceInfo>>,
     state: RwLock<StreamerState>,
     start_lock: tokio::sync::Mutex<()>,
+    init_lock: tokio::sync::Mutex<()>,
+    pub(super) config_store: RwLock<Option<crate::config::ConfigStore>>,
     direct_stop: AtomicBool,
     direct_active: AtomicBool,
+    usb_low_latency: AtomicBool,
     direct_handle: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     current_fps: AtomicU32,
     /// Event bus for broadcasting state changes (optional)
@@ -209,8 +213,11 @@ impl Streamer {
             current_device: RwLock::new(None),
             state: RwLock::new(StreamerState::Uninitialized),
             start_lock: tokio::sync::Mutex::new(()),
+            init_lock: tokio::sync::Mutex::new(()),
+            config_store: RwLock::new(None),
             direct_stop: AtomicBool::new(false),
             direct_active: AtomicBool::new(false),
+            usb_low_latency: AtomicBool::new(false),
             direct_handle: tokio::sync::Mutex::new(None),
             current_fps: AtomicU32::new(0),
             events: RwLock::new(None),
@@ -235,8 +242,11 @@ impl Streamer {
             current_device: RwLock::new(None),
             state: RwLock::new(StreamerState::Uninitialized),
             start_lock: tokio::sync::Mutex::new(()),
+            init_lock: tokio::sync::Mutex::new(()),
+            config_store: RwLock::new(None),
             direct_stop: AtomicBool::new(false),
             direct_active: AtomicBool::new(false),
+            usb_low_latency: AtomicBool::new(false),
             direct_handle: tokio::sync::Mutex::new(None),
             current_fps: AtomicU32::new(0),
             events: RwLock::new(None),
@@ -279,6 +289,12 @@ impl Streamer {
     /// Get current state
     pub async fn state(&self) -> StreamerState {
         *self.state.read().await
+    }
+
+    /// Whether the streamer still needs to discover and bind a capture device.
+    pub async fn needs_initialization(&self) -> bool {
+        *self.state.read().await == StreamerState::Uninitialized
+            || self.current_device.read().await.is_none()
     }
 
     /// Check if config is currently being changed
@@ -332,6 +348,7 @@ impl Streamer {
                 "Select a capture device for this computer".into(),
             ));
         }
+        let _init_lock = self.init_lock.lock().await;
         // Set config_changing flag to prevent frontend mode sync during config change
         self.config_changing
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -356,18 +373,11 @@ impl Streamer {
         resolution: Resolution,
         fps: u32,
     ) -> Result<()> {
-        let devices = enumerate_devices()?;
-        let device = if device_path.eq_ignore_ascii_case("auto") {
-            devices
-                .into_iter()
-                .next()
-                .ok_or_else(|| AppError::VideoError("No video devices found".to_string()))?
-        } else {
-            devices
-                .into_iter()
-                .find(|d| crate::video::device::same_device_path(&d.path, device_path))
-                .ok_or_else(|| AppError::VideoError("Video device not found".to_string()))?
-        };
+        let device = select_capture_device(
+            enumerate_devices()?,
+            (!device_path.eq_ignore_ascii_case("auto")).then_some(device_path),
+            crate::utils::recovery::requires_bound_video(),
+        )?;
 
         let resolved = self.resolve_capture_config(&device, format, resolution, fps)?;
         let format = resolved.format;
@@ -437,33 +447,55 @@ impl Streamer {
         Ok(())
     }
 
-    /// Initialize with auto-detected device
+    /// Retry the live configuration after a failed boot probe. StreamerConfig
+    /// contains negotiated values only after a successful device selection.
     pub async fn init_auto(self: &Arc<Self>) -> Result<()> {
-        if crate::utils::recovery::requires_bound_video() {
+        let _guard = self.init_lock.lock().await;
+        if !self.needs_initialization().await {
+            return Ok(());
+        }
+        let saved = self
+            .config_store
+            .read()
+            .await
+            .as_ref()
+            .map(crate::config::ConfigStore::get);
+        let bound = crate::utils::recovery::requires_bound_video();
+        let requested = saved.as_ref().and_then(|app| app.video.explicit_device());
+        if bound && requested.is_none() {
             return Err(AppError::VideoError(
                 "No capture device available for the active computer".into(),
             ));
         }
-        info!("Auto-detecting video device...");
-
-        let device = find_best_device()?;
-        info!("Found device: {} ({})", device.name, device.path.display());
-
-        self.init_with_device(device).await
+        #[cfg(target_os = "linux")]
+        if requested.is_some_and(|path| !std::path::Path::new(path).exists()) {
+            return Err(AppError::VideoError("Video device not found".into()));
+        }
+        let devices = tokio::task::spawn_blocking(enumerate_devices)
+            .await
+            .map_err(|e| AppError::VideoError(e.to_string()))??;
+        let device = select_capture_device(devices, requested, bound)?;
+        self.initialize_device(device, saved.as_deref()).await
     }
 
-    /// Initialize with specific device
     pub async fn init_with_device(self: &Arc<Self>, device: VideoDeviceInfo) -> Result<()> {
-        info!(
-            "Initializing streamer with device: {} ({})",
-            device.name,
-            device.path.display()
-        );
+        let _guard = self.init_lock.lock().await;
+        self.initialize_device(device, None).await
+    }
 
-        let config = self.config.read().await;
-        let resolved =
-            self.resolve_capture_config(&device, config.format, config.resolution, config.fps)?;
-        drop(config);
+    async fn initialize_device(
+        &self,
+        device: VideoDeviceInfo,
+        saved: Option<&crate::config::AppConfig>,
+    ) -> Result<()> {
+        let (format, resolution, fps) = if let Some(app) = saved {
+            let (format, resolution) = app.video.capture_format();
+            (format, resolution, app.video.fps)
+        } else {
+            let config = self.config.read().await;
+            (config.format, config.resolution, config.fps)
+        };
+        let resolved = self.resolve_capture_config(&device, format, resolution, fps)?;
 
         // Update config with actual values
         {
@@ -637,6 +669,41 @@ impl Streamer {
         ))
     }
 
+    pub(crate) fn init_usb_low_latency(&self, enabled: bool) {
+        self.usb_low_latency.store(enabled, Ordering::SeqCst);
+    }
+
+    pub(crate) async fn set_usb_low_latency(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        let lock = self.start_lock.lock().await;
+        if self.usb_low_latency.swap(enabled, Ordering::SeqCst) == enabled
+            || !self.direct_active.load(Ordering::SeqCst)
+        {
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let cfg = self.config.read().await.clone();
+            let Some(device) = self.current_device.read().await.clone() else {
+                return Ok(());
+            };
+            let use_bulk = crate::video::capture::usb_bulk::should_use(
+                &device.path,
+                cfg.format,
+                cfg.resolution,
+                enabled,
+            );
+            if use_bulk != self.mjpeg_handler.is_live_active() {
+                self.mjpeg_handler.disconnect_http_clients();
+                self.stop().await?;
+                drop(lock);
+                self.start().await?;
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        drop(lock);
+        Ok(())
+    }
+
     /// Start streaming
     pub async fn start(self: &Arc<Self>) -> Result<()> {
         let _lock = self.start_lock.lock().await;
@@ -657,8 +724,9 @@ impl Streamer {
             return Ok(());
         }
 
-        if state == StreamerState::Uninitialized {
-            // Auto-initialize if not done
+        if self.needs_initialization().await {
+            // Auto-initialize if not done or if an earlier boot-time attempt
+            // happened before the capture device appeared.
             self.init_auto().await?;
         }
 
@@ -670,12 +738,22 @@ impl Streamer {
             .ok_or_else(|| AppError::VideoError("No video device configured".to_string()))?;
 
         let config = self.config.read().await.clone();
+        #[cfg(target_os = "linux")]
+        let usb_bulk_enabled = crate::video::capture::usb_bulk::should_use(
+            &device.path,
+            config.format,
+            config.resolution,
+            self.usb_low_latency.load(Ordering::SeqCst),
+        );
+        #[cfg(not(target_os = "linux"))]
+        let usb_bulk_enabled = false;
+        self.mjpeg_handler.set_live_active(usb_bulk_enabled);
         self.direct_stop.store(false, Ordering::SeqCst);
         self.direct_active.store(true, Ordering::SeqCst);
 
         let streamer = self.clone();
         let handle = tokio::task::spawn_blocking(move || {
-            streamer.run_direct_capture(device.path, config);
+            streamer.run_direct_capture(device.path, usb_bulk_enabled);
         });
         *self.direct_handle.lock().await = Some(handle);
 
@@ -801,6 +879,209 @@ impl Streamer {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    fn run_usb_bulk_capture(self: &Arc<Self>, device_path: &std::path::Path) -> bool {
+        use crate::video::capture::usb_bulk::{UsbBulkCapture, UsbBulkEvent};
+        const IDLE_STOP_DELAY_SECS: u64 = 5;
+
+        let handle = tokio::runtime::Handle::current();
+        let mut last_state = StreamerState::Streaming;
+        let mut set_state = |new_state: StreamerState| {
+            if new_state != last_state {
+                handle.block_on(async {
+                    *self.state.write().await = new_state;
+                    self.publish_event(self.current_state_event().await).await;
+                });
+                last_state = new_state;
+            }
+        };
+        let go_offline = || {
+            self.mjpeg_handler.set_live_active(false);
+            self.mjpeg_handler.set_offline();
+        };
+        let config = handle.block_on(async { self.config.read().await.clone() });
+        let requested_resolution = config.resolution;
+        let requested_fps = config.fps;
+        // Resolve the device before libusb temporarily claims its interface.
+        let mut tuning = crate::video::ms21xx::Session::new(
+            device_path,
+            (requested_resolution == Resolution::HD1080).then_some(requested_fps),
+            true,
+        );
+        let mut capture =
+            match UsbBulkCapture::open(device_path, requested_resolution, requested_fps) {
+                Ok(capture) => capture,
+                Err(error) => {
+                    warn!(
+                        "USB bulk capture unavailable, falling back to V4L2: {}",
+                        error
+                    );
+                    return false;
+                }
+            };
+        let mut flush = 0usize;
+        let resolution = capture.resolution();
+        let pixel_format = PixelFormat::Mjpeg;
+        self.mjpeg_handler.set_live_active(true);
+        self.mjpeg_handler.set_online();
+        set_state(StreamerState::Streaming);
+
+        let dp = device_path.display().to_string();
+        let fmt = pixel_format.to_string();
+        let w = resolution.width;
+        let h = resolution.height;
+        handle.block_on(async {
+            self.publish_event(SystemEvent::StreamConfigApplied {
+                transition_id: None,
+                device: dp,
+                resolution: (w, h),
+                format: fmt,
+                fps: requested_fps,
+            })
+            .await;
+        });
+
+        let mut fps_frame_count: u64 = 0;
+        let mut last_fps_time = std::time::Instant::now();
+        let mut last_frame_time = std::time::Instant::now();
+        let mut idle_since: Option<std::time::Instant> = None;
+        let mut need_restart = false;
+
+        'capture: while !self.direct_stop.load(Ordering::Relaxed) {
+            let clients = self.mjpeg_handler.client_count();
+            if self.capture_keep_alive.is_idle(clients as usize) {
+                if idle_since.is_none() {
+                    idle_since = Some(std::time::Instant::now());
+                } else if idle_since
+                    .is_some_and(|since| since.elapsed().as_secs() >= IDLE_STOP_DELAY_SECS)
+                {
+                    info!(
+                        "No active video consumers for {}s, stopping USB bulk capture",
+                        IDLE_STOP_DELAY_SECS
+                    );
+                    go_offline();
+                    set_state(StreamerState::Ready);
+                    break 'capture;
+                }
+            } else {
+                idle_since = None;
+            }
+
+            if last_frame_time.elapsed() > Duration::from_secs(2) {
+                warn!("USB bulk capture timed out waiting for complete frames");
+                need_restart = true;
+                break 'capture;
+            }
+            let event = match capture.next_event(Duration::from_millis(20)) {
+                Ok(Some(event)) => event,
+                Ok(None) => continue,
+                Err(error) => {
+                    warn!("USB bulk capture read failed: {}", error);
+                    go_offline();
+                    set_state(StreamerState::DeviceLost);
+                    need_restart = true;
+                    break 'capture;
+                }
+            };
+
+            // Suppress entire frames across HID changes, including
+            // any partially transmitted data from before the latch.
+            if flush > 0 {
+                if matches!(
+                    event,
+                    UsbBulkEvent::FrameComplete { .. } | UsbBulkEvent::FrameAborted { .. }
+                ) {
+                    flush -= 1;
+                }
+                continue;
+            }
+            // Check complete frames before publishing their end marker.
+            // A transition must not emit even a partial probe frame.
+            if let Some(session) = tuning.as_mut() {
+                let settling = session.settling();
+                let completed = match &event {
+                    UsbBulkEvent::FrameComplete { sequence, jpeg } => {
+                        Some((*sequence, jpeg.as_slice()))
+                    }
+                    UsbBulkEvent::FrameAborted { sequence } => Some((*sequence, &[][..])),
+                    _ => None,
+                };
+                if let Some((sequence, bytes)) = completed {
+                    let validation = session.check_frame(bytes);
+                    if !settling && matches!(validation, Ok(false)) {
+                        self.mjpeg_handler.abort_live_frame(sequence);
+                        continue;
+                    }
+                    if let Err(error) = validation {
+                        if !settling {
+                            self.mjpeg_handler.abort_live_frame(sequence);
+                        }
+                        capture.drain_during(|| session.reject(error));
+                        flush = session.transition_frames(4);
+                        last_frame_time = std::time::Instant::now();
+                        continue;
+                    }
+                }
+                if settling {
+                    continue;
+                }
+            }
+            match event {
+                UsbBulkEvent::FrameStart { sequence } => {
+                    self.mjpeg_handler.begin_live_frame(sequence);
+                }
+                UsbBulkEvent::Chunk { sequence, data } => {
+                    self.mjpeg_handler.push_live_chunk(sequence, data);
+                }
+                UsbBulkEvent::FrameComplete { sequence, jpeg } => {
+                    last_frame_time = std::time::Instant::now();
+                    let frame = VideoFrame::from_vec(jpeg, resolution, pixel_format, 0, sequence);
+                    self.snapshot_slot.publish(&frame);
+                    self.mjpeg_handler.finish_live_frame(frame);
+                    if let Some(session) = tuning.as_mut() {
+                        if session.timing_change_pending() {
+                            let mut changed = false;
+                            capture.drain_during(|| changed = session.update());
+                            // Even a no-op may have consumed part of a frame.
+                            flush = if changed {
+                                session.transition_frames(4)
+                            } else {
+                                1
+                            };
+                            last_frame_time = std::time::Instant::now();
+                        }
+                    }
+                    fps_frame_count += 1;
+                    let elapsed = last_fps_time.elapsed();
+                    if elapsed >= std::time::Duration::from_secs(1) {
+                        let current_fps = fps_frame_count as f32 / elapsed.as_secs_f32();
+                        fps_frame_count = 0;
+                        last_fps_time = std::time::Instant::now();
+                        self.current_fps
+                            .store((current_fps * 100.0) as u32, Ordering::Relaxed);
+                    }
+                }
+                UsbBulkEvent::FrameAborted { sequence } => {
+                    self.mjpeg_handler.abort_live_frame(sequence);
+                }
+            }
+        }
+
+        if tuning.as_ref().is_some_and(|t| t.needs_restore()) {
+            capture.drain_during(move || drop(tuning));
+        } else {
+            drop(tuning);
+        }
+        drop(capture);
+        self.mjpeg_handler.set_live_active(false);
+        if need_restart && !self.direct_stop.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.direct_active.store(false, Ordering::SeqCst);
+        self.current_fps.store(0, Ordering::Relaxed);
+        true
+    }
+
     /// Direct capture loop for MJPEG mode.
     ///
     /// The outer `'session` loop allows "soft restarts": when no signal has been
@@ -808,7 +1089,14 @@ impl Streamer {
     /// re-opened (re-probing format/resolution) without going through the full
     /// DeviceLost recovery path.  This handles the common CSI/HDMI-bridge case where
     /// the source switches resolution and the driver requires a new `s_fmt` call.
-    fn run_direct_capture(self: Arc<Self>, device_path: PathBuf, _initial_config: StreamerConfig) {
+    fn run_direct_capture(self: Arc<Self>, device_path: PathBuf, _usb_bulk_enabled: bool) {
+        #[cfg(target_os = "linux")]
+        if _usb_bulk_enabled {
+            if self.run_usb_bulk_capture(&device_path) {
+                return;
+            }
+            self.mjpeg_handler.set_live_active(false);
+        }
         const MAX_RETRIES: u32 = 5;
         const RETRY_DELAY_MS: u64 = 200;
         const IDLE_STOP_DELAY_SECS: u64 = 5;
@@ -1018,10 +1306,7 @@ impl Streamer {
 
             let resolution = stream.resolution();
             let pixel_format = stream.format();
-            let source_fps = stream
-                .source_fps()
-                .map(|fps| fps.round().clamp(1.0, 120.0) as u32)
-                .unwrap_or(config.fps);
+            let source_fps = stream.source_fps().map_or(config.fps, round_video_fps);
             let stride = stream.stride();
 
             if control_mode == VideoControlMode::SourceFollowing {
@@ -1556,8 +1841,11 @@ impl Default for Streamer {
             current_device: RwLock::new(None),
             state: RwLock::new(StreamerState::Uninitialized),
             start_lock: tokio::sync::Mutex::new(()),
+            init_lock: tokio::sync::Mutex::new(()),
+            config_store: RwLock::new(None),
             direct_stop: AtomicBool::new(false),
             direct_active: AtomicBool::new(false),
+            usb_low_latency: AtomicBool::new(false),
             direct_handle: tokio::sync::Mutex::new(None),
             current_fps: AtomicU32::new(0),
             events: RwLock::new(None),

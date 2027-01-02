@@ -3,12 +3,10 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Power, RotateCcw, CircleDot, Wifi, Send, HardDrive } from 'lucide-vue-next'
+import { Power, RotateCcw, CircleDot, Wifi, HardDrive } from 'lucide-vue-next'
+import WolPanel from './WolPanel.vue'
 import { atxApi } from '@/api'
-import { atxConfigApi } from '@/api/config'
 
 type AtxAction = 'short' | 'long' | 'reset'
 
@@ -24,7 +22,6 @@ const emit = defineEmits<{
   (e: 'powerShort'): void
   (e: 'powerLong'): void
   (e: 'reset'): void
-  (e: 'wol', macAddress: string): void
 }>()
 
 const props = withDefaults(defineProps<{
@@ -45,10 +42,6 @@ const hddState = ref<'active' | 'inactive' | 'unknown'>('unknown')
 let powerStateTimer: number | null = null
 let actionTimer: number | null = null
 
-const wolMacAddress = ref('')
-const wolHistory = ref<string[]>([])
-const wolSending = ref(false)
-const wolLoadingHistory = ref(false)
 const activeAction = ref<AtxAction | null>(null)
 
 const actionBusy = computed(() => activeAction.value !== null)
@@ -119,51 +112,6 @@ function handleAction(action: AtxAction) {
   }, Math.max(actionDurations[action], minActionFeedbackMs))
 }
 
-const isValidMac = computed(() => {
-  const mac = wolMacAddress.value.trim()
-  const macRegex = /^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$|^([0-9A-Fa-f]{12})$/
-  return macRegex.test(mac)
-})
-
-function sendWol() {
-  if (!isValidMac.value) return
-  wolSending.value = true
-
-  let mac = wolMacAddress.value.trim().toUpperCase()
-  if (mac.length === 12) {
-    mac = mac.match(/.{2}/g)!.join(':')
-  } else {
-    mac = mac.replace(/-/g, ':')
-  }
-
-  emit('wol', mac)
-
-  wolHistory.value = [mac, ...wolHistory.value.filter(item => item !== mac)].slice(0, 5)
-  setTimeout(() => {
-    loadWolHistory().catch(() => {})
-  }, 1200)
-
-  setTimeout(() => {
-    wolSending.value = false
-  }, 1000)
-}
-
-function selectFromHistory(mac: string) {
-  wolMacAddress.value = mac
-}
-
-async function loadWolHistory() {
-  wolLoadingHistory.value = true
-  try {
-    const response = await atxConfigApi.getWolHistory(5)
-    wolHistory.value = response.history.map(item => item.mac_address)
-  } catch {
-    wolHistory.value = []
-  } finally {
-    wolLoadingHistory.value = false
-  }
-}
-
 async function refreshPowerState() {
   try {
     const state = await atxApi.status()
@@ -193,16 +141,6 @@ onUnmounted(() => {
   }
 })
 
-watch(
-  () => activeTab.value,
-  (tab) => {
-    if (tab === 'wol') {
-      loadWolHistory().catch(() => {})
-    }
-  },
-  { immediate: true },
-)
-
 watch(showAtxControls, (enabled) => {
   // A disabled ATX controller must never leave the hidden ATX tab selected.
   if (!enabled) activeTab.value = 'wol'
@@ -225,7 +163,7 @@ watch(showAtxControls, (enabled) => {
           :class="tabTriggerClass"
         >
           <Wifi class="size-3 mr-1" />
-          WOL
+          {{ t('atx.wol') }}
         </TabsTrigger>
       </TabsList>
 
@@ -297,53 +235,8 @@ watch(showAtxControls, (enabled) => {
         </div>
       </TabsContent>
 
-      <!-- WOL Tab -->
-      <TabsContent value="wol" class="mt-2.5 space-y-2.5">
-        <div class="space-y-2">
-          <Label for="mac-address" class="text-xs">{{ t('atx.macAddress') }}</Label>
-          <div class="flex gap-2">
-            <Input
-              id="mac-address"
-              v-model="wolMacAddress"
-              placeholder="AA:BB:CC:DD:EE:FF"
-              class="h-8 text-xs font-mono"
-              @keyup.enter="sendWol"
-            />
-            <Button
-              size="sm"
-              class="h-8 px-3"
-              :disabled="!isValidMac || wolSending"
-              @click="sendWol"
-            >
-              <Send class="size-3.5" />
-            </Button>
-          </div>
-          <p v-if="wolMacAddress && !isValidMac" class="text-xs text-destructive">
-            {{ t('atx.invalidMac') }}
-          </p>
-        </div>
-
-        <p v-if="wolLoadingHistory" class="text-xs text-muted-foreground">
-          {{ t('common.loading') }}
-        </p>
-
-        <!-- History -->
-        <div v-if="wolHistory.length > 0" class="space-y-2">
-          <Separator />
-          <Label class="text-xs text-muted-foreground">{{ t('atx.recentMac') }}</Label>
-          <div class="space-y-1">
-            <Button
-              v-for="mac in wolHistory"
-              :key="mac"
-              variant="ghost"
-              size="sm"
-              class="w-full justify-start font-mono text-xs"
-              @click="selectFromHistory(mac)"
-            >
-              {{ mac }}
-            </Button>
-          </div>
-        </div>
+      <TabsContent value="wol" class="mt-2.5">
+        <WolPanel />
       </TabsContent>
     </Tabs>
   </div>

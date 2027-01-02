@@ -46,18 +46,7 @@ pub(crate) async fn apply_video_config(state: &AppState, new_config: &VideoConfi
         .as_deref()
         .ok_or_else(|| AppError::BadRequest("video_device is required".to_string()))?;
 
-    let format = new_config
-        .format
-        .as_ref()
-        .and_then(|f| {
-            serde_json::from_value::<crate::video::format::PixelFormat>(serde_json::Value::String(
-                f.clone(),
-            ))
-            .ok()
-        })
-        .unwrap_or(crate::video::format::PixelFormat::Mjpeg);
-
-    let resolution = crate::video::format::Resolution::new(new_config.width, new_config.height);
+    let (format, resolution) = new_config.capture_format();
 
     state
         .stream_manager
@@ -80,6 +69,12 @@ pub(crate) async fn apply_stream_config(
     state
         .stream_manager
         .set_keep_capture_alive(new_config.keep_capture_alive);
+
+    state
+        .stream_manager
+        .streamer()
+        .set_usb_low_latency(new_config.usb_low_latency)
+        .await?;
 
     let ice_changed = old_config.webrtc_udp_port_range != new_config.webrtc_udp_port_range
         || old_config.stun_server != new_config.stun_server

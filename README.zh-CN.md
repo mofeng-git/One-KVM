@@ -46,6 +46,18 @@ One-KVM 已上架飞牛 **应用市场**，在 NAS 上直接搜索安装即可�
 
 浏览器访问 `http://<设备 IP>:8080`（飞牛 NAS 安装后为 8420 端口）。首次访问将引导完成初始配置。
 
+如果采集卡比服务晚启动，One-KVM 会每 3 秒重试。已指定采集卡时会等待这张卡，并按配置的格式、分辨率和帧率恢复。使用多目标模式时，请为每台计算机绑定采集卡。
+
+### 粘贴 Unicode 文本
+
+打开“粘贴文本”，选择被控机系统。首次使用时先在空白文本编辑器里试发几个字符。输入法不匹配时，按键可能触发应用快捷键。
+
+- Windows 需要在当前用户的 `HKEY_CURRENT_USER\Control Panel\Input Method` 下将字符串值 `EnableHexNumpad` 设为 `1`，注销后重新登录，并切到英文输入。
+- macOS 需要选用 Unicode Hex Input 输入源。
+- Linux 需要应用或输入法支持 Ctrl+Shift+U。
+
+Windows 和 macOS 的十六进制输入仅支持基本多文种平面。对话框会列出无法输入的字符，发送时跳过这些字符。
+
 ## 支持情况
 
 | 功能 | Windows（x64 / x86） | Linux AMD64 | Linux ARM64 | Linux ARMv7 | OpenWrt x64 | OpenWrt ARM64 | OpenWrt ARMv7 |

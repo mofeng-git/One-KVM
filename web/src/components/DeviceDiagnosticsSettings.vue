@@ -266,7 +266,7 @@ watch(() => props.hidBackend, () => {
 <template>
 <!-- Environment Section -->
 <div v-show="active" class="settings-environment">
-  <Card v-if="otgSupported" :class="{ 'settings-wide': otgSelfCheckResult }">
+  <Card v-if="otgSupported">
     <CardHeader class="settings-card-heading"
       ><CardTitle :help="t('settings.otgSelfCheck.desc')">{{
         t('settings.otgSelfCheck.title')
@@ -401,7 +401,7 @@ watch(() => props.hidBackend, () => {
     </CardContent>
   </Card>
 
-  <Card :class="{ 'settings-wide': videoEncoderSelfCheckResult }">
+  <Card>
     <CardHeader class="settings-card-heading"
       ><CardTitle :help="t('settings.encoderSelfCheck.desc')">{{
         t('settings.encoderSelfCheck.title')

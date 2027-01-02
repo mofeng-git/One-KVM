@@ -290,6 +290,9 @@ pub struct HidConfig {
     pub otg_functions: OtgHidFunctions,
     #[serde(default)]
     pub otg_keyboard_leds: bool,
+    /// Add a gamepad HID function (or combine it with consumer control).
+    #[serde(default)]
+    pub otg_gamepad: bool,
     pub ch9329_port: String,
     pub ch9329_baudrate: u32,
     #[serde(default)]
@@ -313,6 +316,7 @@ impl Default for HidConfig {
             otg_profile: OtgHidProfile::default(),
             otg_functions: OtgHidFunctions::default(),
             otg_keyboard_leds: false,
+            otg_gamepad: false,
             ch9329_port: "/dev/ttyUSB0".to_string(),
             ch9329_baudrate: 9600,
             ch9329_hybrid_mouse: false,
@@ -393,7 +397,7 @@ impl HidConfig {
                 "macOS drag compatibility requires both OTG mouse interfaces".to_string(),
             ));
         }
-        if functions.is_empty() {
+        if functions.is_empty() && !self.otg_gamepad {
             return Err(crate::error::AppError::BadRequest(
                 "OTG HID functions cannot be empty".to_string(),
             ));
@@ -430,6 +434,20 @@ impl HidConfig {
 #[cfg(test)]
 mod bluetooth_tests {
     use super::*;
+    #[test]
+    fn gamepad_is_opt_in_and_can_be_the_only_otg_input() {
+        let mut hid = HidConfig {
+            backend: HidBackend::Otg,
+            otg_profile: OtgHidProfile::Custom,
+            otg_functions: OtgHidFunctions::disabled(),
+            ..Default::default()
+        };
+        assert!(!hid.otg_gamepad);
+        assert!(hid.validate_otg_functions().is_err());
+        hid.otg_gamepad = true;
+        assert!(hid.validate_otg_functions().is_ok());
+    }
+
     #[test]
     fn composite_mode_preserves_usb_functions_and_saved_otg_profile() {
         let mut config = crate::config::AppConfig::default();

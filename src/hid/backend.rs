@@ -88,11 +88,24 @@ pub trait HidBackend: Send + Sync {
 
     async fn send_keyboard(&self, event: KeyboardEvent) -> Result<()>;
 
+    async fn send_keyboard_batch(&self, events: &[KeyboardEvent]) -> Result<()> {
+        for event in events {
+            self.send_keyboard(event.clone()).await?;
+        }
+        Ok(())
+    }
+
     async fn send_mouse(&self, event: MouseEvent) -> Result<()>;
 
     async fn send_consumer(&self, _event: ConsumerEvent) -> Result<()> {
         Err(crate::error::AppError::BadRequest(
             "Consumer control not supported by this backend".to_string(),
+        ))
+    }
+
+    async fn send_gamepad(&self, _report: super::types::GamepadReport) -> Result<()> {
+        Err(crate::error::AppError::BadRequest(
+            "Gamepad is only supported by the OTG HID backend".to_string(),
         ))
     }
 

@@ -64,3 +64,51 @@ onKeyStroke('Escape', close)
     </TooltipProvider>
   </span>
 </template>
+
+<style>
+.settings-help {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.settings-help button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  cursor: help;
+}
+.settings-help button:hover,
+.settings-help button:focus-visible {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.settings-help button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.settings-help svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.6;
+}
+[data-slot='tooltip-content'].settings-help-content {
+  z-index: 80;
+  max-width: min(290px, calc(100vw - 24px));
+  padding: 11px 13px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--popover-foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 16px #00000013;
+  border-radius: 7px;
+  text-wrap: pretty;
+}
+.settings-help-content [data-slot='tooltip-arrow'] {
+  display: none;
+}
+</style>

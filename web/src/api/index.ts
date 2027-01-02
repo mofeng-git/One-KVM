@@ -5,6 +5,7 @@ import type {
   Ch9329DescriptorState,
 } from '@/types/generated'
 import { useHidWebSocket, type HidKeyboardEvent, type HidMouseEvent } from '@/composables/useHidWebSocket'
+import type { HidKeyboardBatchStroke } from '@/types/hid'
 import type { StreamSignalReason, StreamState } from '@/types/websocket'
 
 const API_BASE = '/api'
@@ -441,6 +442,12 @@ export const hidApi = {
 
   otgSelfCheck: () => request<OtgSelfCheckResponse>('/hid/otg/self-check'),
 
+  keyboardBatch: async (strokes: HidKeyboardBatchStroke[]) => {
+    await ensureHidConnection()
+    await hidWs.sendKeyboardBatch(strokes)
+    return { success: true }
+  },
+
   keyboard: async (type: 'down' | 'up', key: CanonicalKey, modifier?: number) => {
     await ensureHidConnection()
     const event: HidKeyboardEvent = {
@@ -709,6 +716,7 @@ export interface VideoFormat {
 }
 
 export interface VideoDevice {
+  tuning_model?: 'MS2109' | 'MS2130' | 'MS2131' | null
   path: string
   name: string
   driver: string

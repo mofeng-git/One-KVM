@@ -166,6 +166,14 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/atx/power", post(handlers::atx_power))
         .route("/atx/wol", post(handlers::atx_wol))
         .route("/atx/wol/history", get(handlers::atx_wol_history))
+        .route(
+            "/atx/wol/devices",
+            get(handlers::atx_wol_devices).post(handlers::atx_save_wol_device),
+        )
+        .route(
+            "/atx/wol/devices/{mac_address}",
+            axum::routing::delete(handlers::atx_remove_wol_device),
+        )
         // Target computers (multi-target controllers)
         .route(
             "/targets",
@@ -184,6 +192,14 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/targets/{id}/power", post(handlers::targets::power_target))
         // Device discovery endpoints
         .route("/devices/atx", get(handlers::devices::list_atx_devices));
+
+    #[cfg(target_os = "linux")]
+    let user_routes = user_routes.route(
+        "/video/device-settings",
+        get(handlers::capture_settings::get)
+            .put(handlers::capture_settings::save)
+            .layer(DefaultBodyLimit::max(4096)),
+    );
 
     #[cfg(feature = "mcp")]
     let user_routes = user_routes.route(

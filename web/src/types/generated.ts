@@ -77,6 +77,8 @@ export interface HidConfig {
 	otg_profile?: OtgHidProfile;
 	otg_functions?: OtgHidFunctions;
 	otg_keyboard_leds?: boolean;
+	/** Add a gamepad HID function (or combine it with consumer control). */
+	otg_gamepad?: boolean;
 	ch9329_port: string;
 	ch9329_baudrate: number;
 	ch9329_hybrid_mouse?: boolean;
@@ -183,6 +185,7 @@ export type BitratePreset =
 export interface StreamConfig {
 	mode: StreamMode;
 	keep_capture_alive: boolean;
+	usb_low_latency: boolean;
 	encoder: EncoderType;
 	decoder: VideoDecoderMode;
 	bitrate_preset: BitratePreset;
@@ -439,6 +442,7 @@ export interface HidConfigUpdate {
 	otg_profile?: OtgHidProfile;
 	otg_functions?: OtgHidFunctionsUpdate;
 	otg_keyboard_leds?: boolean;
+	otg_gamepad?: boolean;
 	mouse_absolute?: boolean;
 }
 
@@ -536,6 +540,7 @@ export interface OtgSelfCheckResponse {
 export interface StreamConfigResponse {
 	mode: StreamMode;
 	keep_capture_alive: boolean;
+	usb_low_latency: boolean;
 	encoder: EncoderType;
 	decoder: VideoDecoderMode;
 	bitrate_preset: BitratePreset;
@@ -553,6 +558,7 @@ export interface StreamConfigResponse {
 export interface StreamConfigUpdate {
 	mode?: StreamMode;
 	keep_capture_alive?: boolean;
+	usb_low_latency?: boolean;
 	encoder?: EncoderType;
 	decoder?: VideoDecoderMode;
 	bitrate_preset?: BitratePreset;

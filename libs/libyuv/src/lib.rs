@@ -1198,6 +1198,40 @@ unsafe fn mjpg_to_nv12_raw(
 // Scaling
 // ============================================================================
 
+/// Scale tightly packed four-channel pixels. Channel order is preserved.
+pub fn argb_scale(
+    src: &[u8],
+    src_width: i32,
+    src_height: i32,
+    dst: &mut [u8],
+    dst_width: i32,
+    dst_height: i32,
+    filter: FilterMode,
+) -> Result<()> {
+    for (w, h, len) in [
+        (src_width, src_height, src.len()),
+        (dst_width, dst_height, dst.len()),
+    ] {
+        if w <= 0 || h <= 0 || w > 32768 || h > 32768 {
+            return Err(YuvError::InvalidDimensions);
+        }
+        if 4 * w as u64 * h as u64 > len as u64 {
+            return Err(YuvError::BufferTooSmall);
+        }
+    }
+    call_yuv!(ARGBScale(
+        src.as_ptr(),
+        src_width * 4,
+        src_width,
+        src_height,
+        dst.as_mut_ptr(),
+        dst_width * 4,
+        dst_width,
+        dst_height,
+        filter
+    ))
+}
+
 /// Scale I420 frame
 ///
 /// # Arguments
@@ -1208,6 +1242,9 @@ unsafe fn mjpg_to_nv12_raw(
 /// * `dst_width` - Destination width
 /// * `dst_height` - Destination height
 /// * `filter` - Filtering mode
+///
+/// For odd output dimensions, the Y plane stride and storage height round up
+/// to even values, matching TurboJPEG planar 4:2:0 with alignment 1.
 pub fn i420_scale(
     src: &[u8],
     src_width: i32,
@@ -1217,10 +1254,18 @@ pub fn i420_scale(
     dst_height: i32,
     filter: FilterMode,
 ) -> Result<()> {
+    if [src_width, src_height, dst_width, dst_height]
+        .iter()
+        .any(|&n| !(1..=32768).contains(&n))
+        || src_width % 2 != 0
+        || src_height % 2 != 0
+    {
+        return Err(YuvError::InvalidDimensions);
+    }
     let sw = src_width as usize;
     let sh = src_height as usize;
-    let dw = dst_width as usize;
-    let dh = dst_height as usize;
+    let dw = (dst_width as usize).next_multiple_of(2);
+    let dh = (dst_height as usize).next_multiple_of(2);
 
     let src_y_size = sw * sh;
     let src_uv_size = (sw / 2) * (sh / 2);
@@ -1241,11 +1286,11 @@ pub fn i420_scale(
         src_width,
         src_height,
         dst.as_mut_ptr(),
-        dst_width,
+        dw as i32,
         dst[dst_y_size..].as_mut_ptr(),
-        dst_width / 2,
+        dw as i32 / 2,
         dst[dst_y_size + dst_uv_size..].as_mut_ptr(),
-        dst_width / 2,
+        dw as i32 / 2,
         dst_width,
         dst_height,
         filter,
@@ -1391,6 +1436,23 @@ impl Converter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_checks_buffers_and_pads_odd_i420_output() {
+        use FilterMode::kFilterBox;
+        let src = [128; 48];
+        let mut dst = [0; 24];
+        assert_eq!(
+            argb_scale(&src, 4, 4, &mut dst, 2, 2, kFilterBox),
+            Err(YuvError::BufferTooSmall)
+        );
+        assert_eq!(
+            i420_scale(&src, 4, 4, &mut dst[..23], 3, 3, kFilterBox),
+            Err(YuvError::BufferTooSmall)
+        );
+        i420_scale(&src, 4, 4, &mut dst, 3, 3, kFilterBox).unwrap();
+        assert_eq!(&dst[16..], &[128; 8]);
+    }
 
     #[test]
     fn test_buffer_sizes() {

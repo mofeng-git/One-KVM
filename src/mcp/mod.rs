@@ -3,6 +3,7 @@ mod actions;
 mod executor;
 mod hardware;
 mod keyboard;
+mod screenshot;
 mod tools;
 pub use executor::McpService;
 pub(crate) use hardware::McpHardware;
@@ -248,13 +249,55 @@ mod http_tests {
             .iter()
             .find(|t| t["name"] == "one_kvm_screenshot")
             .unwrap();
-        assert!(screenshot["inputSchema"]["properties"]
-            .get("max_width")
-            .is_none());
-        assert!(screenshot["inputSchema"]["properties"]
-            .get("max_height")
-            .is_none());
+        for field in ["quality", "max_width"] {
+            assert!(
+                screenshot["inputSchema"]["properties"].get(field).is_some(),
+                "missing screenshot field {field}"
+            );
+        }
+        for field in ["max_height", "region"] {
+            assert!(screenshot["inputSchema"]["properties"].get(field).is_none());
+        }
         assert_eq!(screenshot["inputSchema"]["additionalProperties"], false);
+        let actions_tool = tools
+            .iter()
+            .find(|t| t["name"] == "one_kvm_execute_actions")
+            .unwrap();
+        let action_variants = actions_tool["inputSchema"]["$defs"]["Action"]["oneOf"]
+            .as_array()
+            .unwrap();
+        for kind in [
+            "click",
+            "double_click",
+            "move",
+            "drag",
+            "scroll",
+            "type",
+            "keypress",
+            "wait",
+        ] {
+            assert!(
+                action_variants
+                    .iter()
+                    .any(|variant| variant["properties"]["type"]["const"] == kind),
+                "missing action {kind}"
+            );
+        }
+        for kind in [
+            "triple_click",
+            "mouse_down",
+            "mouse_up",
+            "key_down",
+            "key_up",
+            "release_all",
+        ] {
+            assert!(!action_variants
+                .iter()
+                .any(|variant| variant["properties"]["type"]["const"] == kind));
+        }
+        assert!(actions_tool["inputSchema"]["properties"]
+            .get("coordinate_space")
+            .is_none());
         let status: Value = rpc(
             "tools/call",
             json!({"name":"one_kvm_get_status", "arguments":{}}),
@@ -271,6 +314,7 @@ mod http_tests {
             status["result"]["structuredContent"]["atx"]["power_status"],
             "unknown"
         );
+        assert!(status["result"]["structuredContent"].get("held").is_none());
         let power: Value = rpc(
             "tools/call",
             json!({"name":"one_kvm_power", "arguments":{"action":"press_short"}}),
@@ -352,6 +396,20 @@ mod http_tests {
         assert_eq!(modern["result"]["isError"], false, "{modern}");
         let invalid: Value = rpc("tools/call", json!({"name":"one_kvm_execute_actions", "arguments":{"actions":[{"type":"type", "text":"中文"}]}})).send().await.unwrap().json().await.unwrap();
         assert_eq!(invalid["result"]["isError"], true, "{invalid}");
+        let invalid_screenshot: Value = rpc(
+            "tools/call",
+            json!({"name":"one_kvm_screenshot", "arguments":{"max_width":0}}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(
+            invalid_screenshot["result"]["structuredContent"]["error"],
+            "invalid_arguments"
+        );
         let oversize = rpc("tools/list", json!({"padding":"x".repeat(70_000)}))
             .send()
             .await

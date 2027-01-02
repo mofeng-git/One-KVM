@@ -2,6 +2,7 @@
 //! is supported: overlapping same-key presses from different clients need a
 //! controller-level ownership policy, not a connection-wide reset.
 use super::datachannel::HidChannelEvent;
+use super::types::GamepadReport;
 use super::{
     CanonicalKey, HidController, KeyEventType, KeyboardEvent, KeyboardModifiers, MouseButton,
     MouseEvent, MouseEventType,
@@ -21,6 +22,8 @@ impl InputSink for HidController {
             HidChannelEvent::Keyboard(e) => self.send_keyboard(e).await,
             HidChannelEvent::Mouse(e) => self.send_mouse(e).await,
             HidChannelEvent::Consumer(e) => self.send_consumer(e).await,
+            HidChannelEvent::KeyboardBatch(events) => self.send_keyboard_batch(events).await,
+            HidChannelEvent::Gamepad(e) => self.send_gamepad(e).await,
         }
     }
 }
@@ -30,18 +33,12 @@ struct HeldInputs {
     keys: HashSet<CanonicalKey>,
     modifiers: u8,
     buttons: u8,
+    gamepad_active: bool,
 }
 impl HeldInputs {
     fn observe(&mut self, event: &HidChannelEvent) {
         match event {
-            HidChannelEvent::Keyboard(e) => {
-                if e.event_type == KeyEventType::Down {
-                    self.keys.insert(e.key);
-                } else {
-                    self.keys.remove(&e.key);
-                }
-                self.modifiers = e.modifiers.to_hid_byte();
-            }
+            HidChannelEvent::Keyboard(e) => self.observe_key(e),
             HidChannelEvent::Mouse(e) => {
                 if let Some(button) = e.button {
                     match e.event_type {
@@ -51,9 +48,26 @@ impl HeldInputs {
                     }
                 }
             }
+            HidChannelEvent::KeyboardBatch(events) => {
+                for event in events {
+                    self.observe_key(event);
+                }
+            }
+            HidChannelEvent::Gamepad(e) => {
+                self.gamepad_active = !e.is_neutral();
+            }
             _ => {}
         }
     }
+    fn observe_key(&mut self, event: &KeyboardEvent) {
+        if event.event_type == KeyEventType::Down {
+            self.keys.insert(event.key);
+        } else {
+            self.keys.remove(&event.key);
+        }
+        self.modifiers = event.modifiers.to_hid_byte();
+    }
+
     fn releases(&self) -> Vec<HidChannelEvent> {
         let mut keys = self.keys.clone();
         for (bit, key) in [
@@ -89,6 +103,9 @@ impl HeldInputs {
             if self.buttons & button.to_hid_bit() != 0 {
                 result.push(HidChannelEvent::Mouse(MouseEvent::button_up(button)));
             }
+        }
+        if self.gamepad_active {
+            result.push(HidChannelEvent::Gamepad(GamepadReport::neutral()));
         }
         result
     }
@@ -192,6 +209,31 @@ mod tests {
             matches!(&events[2],HidChannelEvent::Mouse(e) if e.event_type==MouseEventType::Up && e.button==Some(MouseButton::Right))
         );
     }
+    #[tokio::test]
+    async fn disconnect_releases_only_an_active_gamepad_once() {
+        for stop_first in [false, true] {
+            let sink = Sink::default();
+            let session = HidInputSession::default();
+            let mut active = GamepadReport::neutral();
+            active.bytes[0] = 1;
+            session
+                .dispatch(&sink, HidChannelEvent::Gamepad(active))
+                .await
+                .unwrap();
+            if stop_first {
+                session
+                    .dispatch(&sink, HidChannelEvent::Gamepad(GamepadReport::neutral()))
+                    .await
+                    .unwrap();
+            }
+            session.close(&sink).await.unwrap();
+            session.close(&sink).await.unwrap();
+            let events = sink.events.lock().await;
+            assert_eq!(events.len(), 2);
+            assert!(matches!(&events[1], HidChannelEvent::Gamepad(report) if report.is_neutral()));
+        }
+    }
+
     #[tokio::test]
     async fn idle_disconnect_does_not_reset_peer() {
         let sink = Sink::default();

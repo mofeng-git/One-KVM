@@ -1,6 +1,7 @@
 //! Pull the latest JPEG directly when the HTTP consumer is ready.
 
 use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use bytes::Bytes;
 use futures::Stream;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
+use super::mjpeg::LiveFrameEvent;
 use super::{ClientGuard, MjpegStreamHandler};
 
 const PART_HEADER: &[u8] = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n";
@@ -19,7 +21,68 @@ pub(crate) fn body_stream(
     handler: Arc<MjpegStreamHandler>,
     guard: ClientGuard,
 ) -> impl Stream<Item = Result<Bytes, io::Error>> + Send {
-    stream_with_timeout(handler, guard, Duration::from_secs(5))
+    if handler.is_live_active() {
+        Box::pin(stream_live(handler, guard))
+            as Pin<Box<dyn Stream<Item = Result<Bytes, io::Error>> + Send>>
+    } else {
+        Box::pin(stream_with_timeout(handler, guard, Duration::from_secs(5)))
+            as Pin<Box<dyn Stream<Item = Result<Bytes, io::Error>> + Send>>
+    }
+}
+
+fn stream_live(
+    handler: Arc<MjpegStreamHandler>,
+    guard: ClientGuard,
+) -> impl Stream<Item = Result<Bytes, io::Error>> + Send {
+    async_stream::stream! {
+        let guard = guard;
+        let mut live = handler.subscribe_live();
+        yield Ok(Bytes::from_static(PART_HEADER));
+
+        let mut in_frame = false;
+        loop {
+            if !handler.is_online() {
+                break;
+            }
+            let event = tokio::select! {
+                result = live.recv() => result,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                    if !handler.is_online() {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            match event {
+                Ok(LiveFrameEvent::Start { .. }) => {
+                    in_frame = true;
+                }
+                Ok(LiveFrameEvent::Chunk { data, .. }) => {
+                    if in_frame {
+                        yield Ok(data);
+                    }
+                }
+                Ok(LiveFrameEvent::End { valid, .. }) => {
+                    if !in_frame {
+                        continue;
+                    }
+                    in_frame = false;
+                    if !valid {
+                        return;
+                    }
+                    handler.record_frame_sent(guard.id());
+                    yield Ok(Bytes::from_static(PART_TRAILER));
+                }
+                Ok(LiveFrameEvent::Offline) => break,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    // A stalled consumer cannot resume in the middle of a JPEG.
+                    // Closing is safer than injecting a corrupt frame.
+                    break;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    }
 }
 
 fn stream_with_timeout(
@@ -178,6 +241,37 @@ mod tests {
         let guard = ClientGuard::new("unpolled-test".into(), handler.clone());
         let stream = body_stream(handler.clone(), guard);
         assert_eq!(handler.client_count(), 1);
+        drop(stream);
+        assert_eq!(handler.client_count(), 0);
+    }
+    #[tokio::test]
+    async fn live_stream_forwards_chunks_before_frame_end() {
+        let handler = Arc::new(MjpegStreamHandler::new());
+        handler.set_online();
+        handler.set_live_active(true);
+        let guard = ClientGuard::new("live-test".into(), handler.clone());
+        let mut stream = Box::pin(body_stream(handler.clone(), guard));
+        assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), PART_HEADER);
+
+        let producer = handler.clone();
+        tokio::spawn(async move {
+            producer.begin_live_frame(1);
+            producer.push_live_chunk(1, Bytes::from_static(b"jpeg"));
+            producer.finish_live_frame(jpeg(1));
+        });
+        let chunk = tokio::time::timeout(Duration::from_secs(1), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(chunk.as_ref(), b"jpeg");
+        let trailer = tokio::time::timeout(Duration::from_secs(1), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(trailer.as_ref(), PART_TRAILER);
+        assert_eq!(handler.get_clients_stat()["live-test"].fps, 1);
         drop(stream);
         assert_eq!(handler.client_count(), 0);
     }

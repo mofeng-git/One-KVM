@@ -80,6 +80,8 @@ impl RuntimeBuilder {
             web_overrides,
         } = self;
         let (db, config_store, mut config) = load_runtime_config(&data_dir).await?;
+        #[cfg(target_os = "linux")]
+        crate::video::ms21xx::initialize(&config.capture_profiles);
         config.hid.validate_platform()?;
         web_overrides.apply(&mut config);
 
@@ -91,7 +93,7 @@ impl RuntimeBuilder {
         let events = Arc::new(EventBus::new());
         tracing::info!("Event bus initialized");
 
-        let (video_format, video_resolution) = parse_video_config(&config);
+        let (video_format, video_resolution) = config.video.capture_format();
         let streamer = build_streamer(&config, &events, video_format, video_resolution).await;
         let webrtc = build_webrtc(
             &config,
@@ -296,19 +298,6 @@ async fn normalize_msd_config(
     Ok(())
 }
 
-fn parse_video_config(config: &AppConfig) -> (PixelFormat, Resolution) {
-    let format = config
-        .video
-        .format
-        .as_ref()
-        .and_then(|format| format.parse::<PixelFormat>().ok())
-        .unwrap_or(PixelFormat::Mjpeg);
-    (
-        format,
-        Resolution::new(config.video.width, config.video.height),
-    )
-}
-
 async fn build_streamer(
     config: &AppConfig,
     events: &Arc<EventBus>,
@@ -322,6 +311,7 @@ async fn build_streamer(
         resolution.height
     );
     let streamer = Streamer::new();
+    streamer.init_usb_low_latency(config.stream.usb_low_latency);
     streamer.set_event_bus(events.clone()).await;
     if let Some(device_path) = config.video.device.as_ref() {
         if let Err(error) = streamer

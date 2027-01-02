@@ -5,6 +5,7 @@ use tracing::{debug, info, warn};
 use typeshare::typeshare;
 
 use super::bridge::{run_command, NetworkBridgeRuntime};
+use super::hid::ConsumerGamepadMode;
 use super::manager::{wait_for_hid_devices, GadgetDescriptor, OtgGadgetManager};
 use super::msd::{MsdFunction, MsdInquiryStrings, MsdLunConfig};
 use crate::config::{
@@ -17,7 +18,7 @@ pub struct HidDevicePaths {
     pub keyboard: Option<PathBuf>,
     pub mouse_relative: Option<PathBuf>,
     pub mouse_absolute: Option<PathBuf>,
-    pub consumer: Option<PathBuf>,
+    pub consumer_gamepad: Option<(PathBuf, ConsumerGamepadMode)>,
     pub udc: Option<String>,
     pub keyboard_leds_enabled: bool,
 }
@@ -53,13 +54,14 @@ pub struct OtgRuntimeStatus {
 impl HidDevicePaths {
     pub fn existing_paths(&self) -> Vec<PathBuf> {
         [
-            &self.keyboard,
-            &self.mouse_relative,
-            &self.mouse_absolute,
-            &self.consumer,
+            self.keyboard.as_ref(),
+            self.mouse_relative.as_ref(),
+            self.mouse_absolute.as_ref(),
+            self.consumer_gamepad.as_ref().map(|(path, _)| path),
         ]
         .into_iter()
-        .filter_map(|p| p.as_ref().cloned())
+        .flatten()
+        .cloned()
         .collect()
     }
 }
@@ -70,6 +72,7 @@ pub(crate) struct OtgDesiredState {
     pub descriptor: GadgetDescriptor,
     pub hid_functions: Option<OtgHidFunctions>,
     pub keyboard_leds: bool,
+    pub gamepad_enabled: bool,
     pub msd_enabled: bool,
     pub msd_lun_capacity: u8,
     pub msd_inquiry_strings: MsdInquiryStrings,
@@ -84,6 +87,7 @@ impl Default for OtgDesiredState {
             descriptor: GadgetDescriptor::default(),
             hid_functions: None,
             keyboard_leds: false,
+            gamepad_enabled: false,
             msd_enabled: false,
             msd_lun_capacity: 1,
             msd_inquiry_strings: MsdInquiryStrings::default(),
@@ -111,6 +115,7 @@ impl OtgDesiredState {
         };
 
         hid.validate_otg_functions()?;
+        let gamepad_enabled = hid_functions.is_some() && hid.otg_gamepad;
         let needs_udc = hid_functions.is_some() || msd.enabled || network.enabled || uac.enabled;
         let udc = if needs_udc {
             hid.otg_udc
@@ -132,6 +137,7 @@ impl OtgDesiredState {
             descriptor: GadgetDescriptor::from(&hid.otg_descriptor),
             hid_functions,
             keyboard_leds: hid.effective_otg_keyboard_leds(),
+            gamepad_enabled,
             msd_enabled: msd.enabled,
             msd_lun_capacity: 1,
             msd_inquiry_strings: MsdInquiryStrings::from(msd),
@@ -169,6 +175,7 @@ struct OtgServiceState {
     pub hid_paths: Option<HidDevicePaths>,
     pub hid_functions: Option<OtgHidFunctions>,
     pub keyboard_leds_enabled: bool,
+    pub gamepad_enabled: bool,
     pub descriptor: Option<GadgetDescriptor>,
     pub error: Option<String>,
 }
@@ -188,6 +195,7 @@ impl Default for OtgServiceState {
             hid_paths: None,
             hid_functions: None,
             keyboard_leds_enabled: false,
+            gamepad_enabled: false,
             descriptor: None,
             error: None,
         }
@@ -402,6 +410,7 @@ impl OtgService {
                 && state.configured_udc == desired.udc
                 && state.hid_functions == desired.hid_functions
                 && state.keyboard_leds_enabled == desired.keyboard_leds
+                && state.gamepad_enabled == desired.gamepad_enabled
                 && state.descriptor.as_ref() == Some(&desired.descriptor)
             {
                 debug!("OTG gadget already matches desired state");
@@ -444,6 +453,7 @@ impl OtgService {
             state.hid_paths = None;
             state.hid_functions = None;
             state.keyboard_leds_enabled = false;
+            state.gamepad_enabled = false;
             state.descriptor = None;
             state.error = None;
         }
@@ -532,11 +542,13 @@ impl OtgService {
                 }
             }
 
-            if hid_functions.consumer {
-                match manager.add_consumer_control() {
-                    Ok(consumer) => paths.consumer = Some(consumer),
+            if let Some(mode) =
+                ConsumerGamepadMode::from_enabled(hid_functions.consumer, desired.gamepad_enabled)
+            {
+                match manager.add_consumer_gamepad(mode) {
+                    Ok(path) => paths.consumer_gamepad = Some((path, mode)),
                     Err(e) => {
-                        let error = format!("Failed to add consumer HID function: {}", e);
+                        let error = format!("Failed to add {mode:?} HID function: {e}");
                         self.state.write().await.error = Some(error.clone());
                         return Err(AppError::Internal(error));
                     }
@@ -652,6 +664,7 @@ impl OtgService {
             state.hid_paths = hid_paths;
             state.hid_functions = desired.hid_functions;
             state.keyboard_leds_enabled = desired.keyboard_leds;
+            state.gamepad_enabled = desired.gamepad_enabled;
             state.descriptor = Some(desired.descriptor);
             state.error = None;
         }
@@ -737,6 +750,7 @@ mod tests {
             backend: HidBackend::Ch9329Otg,
             otg_udc: Some("test.udc".into()),
             otg_keyboard_leds: true,
+            otg_gamepad: true,
             ..Default::default()
         };
         for mask in 0..8 {
@@ -755,6 +769,7 @@ mod tests {
             let desired = OtgDesiredState::from_config(&hid, &msd, &network, &uac).unwrap();
             assert!(!desired.hid_enabled());
             assert!(!desired.keyboard_leds);
+            assert!(!desired.gamepad_enabled);
             assert_eq!(desired.msd_enabled, msd.enabled);
             assert_eq!(desired.network_enabled(), network.enabled);
             assert_eq!(desired.uac.enabled, uac.enabled);

@@ -78,11 +78,7 @@ impl VideoConfigUpdate {
                 ));
             }
         }
-        if let Some(fps) = self.fps {
-            if !(1..=120).contains(&fps) {
-                return Err(AppError::BadRequest("Invalid fps: must be 1-120".into()));
-            }
-        }
+        validate_video_fps(self.fps)?;
         if let Some(quality) = self.quality {
             if !(1..=100).contains(&quality) {
                 return Err(AppError::BadRequest(
@@ -120,7 +116,25 @@ impl VideoConfigUpdate {
 
 #[cfg(test)]
 mod video_config_update_tests {
-    use super::VideoConfigUpdate;
+    use super::{AppError, VideoConfigUpdate};
+
+    #[test]
+    fn video_fps_bounds() {
+        let validate = |fps: u32| {
+            serde_json::from_value::<VideoConfigUpdate>(serde_json::json!({ "fps": fps }))
+                .unwrap()
+                .validate()
+        };
+        for fps in [1, 120, 240] {
+            validate(fps).unwrap();
+        }
+        for fps in [0, 241] {
+            assert!(matches!(
+                validate(fps),
+                Err(AppError::BadRequest(message)) if message == "Invalid fps: must be 1-240"
+            ));
+        }
+    }
 
     #[test]
     fn source_following_parameters_are_silently_discarded() {
@@ -129,7 +143,7 @@ mod video_config_update_tests {
             format: Some("MJPEG".to_string()),
             width: Some(7680),
             height: Some(4320),
-            fps: Some(120),
+            fps: Some(241),
             quality: Some(90),
         };
         update.ignore_source_following_parameters();
@@ -150,6 +164,7 @@ mod video_config_update_tests {
 pub struct StreamConfigResponse {
     pub mode: StreamMode,
     pub keep_capture_alive: bool,
+    pub usb_low_latency: bool,
     pub encoder: EncoderType,
     pub decoder: VideoDecoderMode,
     pub bitrate_preset: BitratePreset,
@@ -170,6 +185,7 @@ impl From<&StreamConfig> for StreamConfigResponse {
         Self {
             mode: config.mode.clone(),
             keep_capture_alive: config.keep_capture_alive,
+            usb_low_latency: config.usb_low_latency,
             encoder: config.encoder.clone(),
             decoder: config.decoder,
             bitrate_preset: config.bitrate_preset,
@@ -189,6 +205,7 @@ impl From<&StreamConfig> for StreamConfigResponse {
 pub struct StreamConfigUpdate {
     pub mode: Option<StreamMode>,
     pub keep_capture_alive: Option<bool>,
+    pub usb_low_latency: Option<bool>,
     pub encoder: Option<EncoderType>,
     pub decoder: Option<VideoDecoderMode>,
     pub bitrate_preset: Option<BitratePreset>,
@@ -233,6 +250,9 @@ impl StreamConfigUpdate {
     }
 
     pub fn apply_to(&self, config: &mut StreamConfig) {
+        if let Some(enabled) = self.usb_low_latency {
+            config.usb_low_latency = enabled;
+        }
         if let Some(enabled) = self.keep_capture_alive {
             config.keep_capture_alive = enabled;
         }
@@ -455,6 +475,7 @@ pub struct HidConfigUpdate {
     pub otg_profile: Option<OtgHidProfile>,
     pub otg_functions: Option<OtgHidFunctionsUpdate>,
     pub otg_keyboard_leds: Option<bool>,
+    pub otg_gamepad: Option<bool>,
     pub mouse_absolute: Option<bool>,
 }
 
@@ -534,6 +555,9 @@ impl HidConfigUpdate {
         }
         if let Some(enabled) = self.otg_keyboard_leds {
             config.otg_keyboard_leds = enabled;
+        }
+        if let Some(enabled) = self.otg_gamepad {
+            config.otg_gamepad = enabled;
         }
         if let Some(absolute) = self.mouse_absolute {
             config.mouse_absolute = absolute;
@@ -1076,6 +1100,24 @@ impl RedfishConfigUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usb_low_latency_is_opt_in_and_patch_preserves_other_controls() {
+        let mut config: StreamConfig =
+            serde_json::from_str(r#"{"keep_capture_alive":true}"#).unwrap();
+        assert!(!config.usb_low_latency);
+        for (patch, enabled, alive) in [
+            (r#"{"usb_low_latency":true}"#, true, true),
+            (r#"{"keep_capture_alive":false}"#, true, false),
+            (r#"{"usb_low_latency":false}"#, false, false),
+        ] {
+            let update: StreamConfigUpdate = serde_json::from_str(patch).unwrap();
+            update.apply_to(&mut config);
+            let response = StreamConfigResponse::from(&config);
+            assert_eq!(response.usb_low_latency, enabled);
+            assert_eq!(response.keep_capture_alive, alive);
+        }
+    }
 
     fn empty_atx_update() -> AtxConfigUpdate {
         AtxConfigUpdate {
