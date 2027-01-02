@@ -45,6 +45,8 @@ pub struct VideoConfig {
     /// Requested frame rate for configurable inputs (1–240 FPS, default 30).
     pub fps: u32,
     pub quality: u32,
+    #[serde(default)]
+    pub edid: String,
 }
 
 impl VideoConfig {
@@ -77,6 +79,7 @@ impl Default for VideoConfig {
             height: 1080,
             fps: 30,
             quality: 80,
+            edid: String::new(),
         }
     }
 }

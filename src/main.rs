@@ -148,6 +148,46 @@ async fn main() -> anyhow::Result<()> {
     let config = runtime.config();
     let state = runtime.state().clone();
 
+    #[cfg(target_os = "linux")]
+    if !config.video.edid.is_empty() {
+        let edid = config.video.edid.clone();
+        let configured_device = config.video.device.clone();
+        let edid_state = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            let devices = match edid_state.stream_manager.list_devices().await {
+                Ok(devices) => devices,
+                Err(error) => {
+                    tracing::warn!("edid: failed to list devices for saved EDID: {}", error);
+                    return;
+                }
+            };
+            let target = configured_device
+                .as_deref()
+                .and_then(|path| {
+                    devices
+                        .iter()
+                        .find(|device| one_kvm::video::device::same_device_path(&device.path, path))
+                })
+                .or_else(|| {
+                    devices.iter().find(|device| {
+                        one_kvm::video::edid::supported_for_device(&device.path, device.bridge_kind.as_deref())
+                    })
+                });
+            let Some(device) = target else {
+                tracing::warn!("edid: no EDID-capable video device found for saved EDID");
+                return;
+            };
+            if !one_kvm::video::edid::supported_for_device(&device.path, device.bridge_kind.as_deref()) {
+                tracing::warn!("edid: device {} does not support EDID switching", device.path.display());
+                return;
+            }
+            if let Err(error) = one_kvm::video::edid::apply_for_device(&device.path, device.bridge_kind.as_deref(), &edid) {
+                tracing::warn!("edid: failed to apply saved EDID: {}", error);
+            }
+        });
+    }
+
     let bind_ips = resolve_bind_addresses(&config.web)?;
     let scheme = if config.web.https_enabled {
         "https"

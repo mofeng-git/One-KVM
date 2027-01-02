@@ -725,6 +725,8 @@ export interface VideoDevice {
   has_signal: boolean
   control_mode: VideoControlMode
   input_status: VideoInputStatus
+  bridge_kind?: string | null
+  edid_supported: boolean
 }
 
 export interface DeviceList {

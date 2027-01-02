@@ -19,6 +19,8 @@ pub struct VideoDevice {
     pub has_signal: bool,
     pub control_mode: crate::video::device::VideoControlMode,
     pub input_status: crate::video::device::VideoInputStatus,
+    pub bridge_kind: Option<String>,
+    pub edid_supported: bool,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +133,14 @@ pub async fn list_devices(State(state): State<Arc<AppState>>) -> Json<DeviceList
                         has_signal: d.has_signal,
                         control_mode: d.control_mode,
                         input_status: d.input_status,
+                        #[cfg(not(target_os = "linux"))]
+                        edid_supported: false,
+                        #[cfg(target_os = "linux")]
+                        edid_supported: crate::video::edid::supported_for_device(
+                            &d.path,
+                            d.bridge_kind.as_deref(),
+                        ),
+                        bridge_kind: d.bridge_kind,
                     }
                 })
                 .collect()
