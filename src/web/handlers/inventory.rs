@@ -21,6 +21,7 @@ pub struct VideoDevice {
     pub input_status: crate::video::device::VideoInputStatus,
     pub bridge_kind: Option<String>,
     pub edid_supported: bool,
+    pub edid_model: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -100,15 +101,17 @@ pub async fn list_devices(State(state): State<Arc<AppState>>) -> Json<DeviceList
                     // Extract USB bus from bus_info (e.g., "usb-0000:00:14.0-1" -> "1")
                     // or "usb-xhci-hcd.0-1.2" -> "1.2"
                     let usb_bus = extract_usb_bus_from_bus_info(&d.bus_info);
+                    #[cfg(target_os = "linux")]
+                    let (tuning_model, edid_model) = if d.driver == "uvcvideo" {
+                        crate::video::ms21xx::capabilities(&d.path)
+                    } else {
+                        (None, None)
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let (tuning_model, edid_model) = (None, None);
                     VideoDevice {
-                        #[cfg(target_os = "linux")]
-                        tuning_model: if d.driver == "uvcvideo" {
-                            crate::video::ms21xx::supported(&d.path)
-                        } else {
-                            None
-                        },
-                        #[cfg(not(target_os = "linux"))]
-                        tuning_model: None,
+                        tuning_model,
+                        edid_model,
                         path: d.path.to_string_lossy().to_string(),
                         name: d.name,
                         driver: d.driver,
@@ -136,10 +139,11 @@ pub async fn list_devices(State(state): State<Arc<AppState>>) -> Json<DeviceList
                         #[cfg(not(target_os = "linux"))]
                         edid_supported: false,
                         #[cfg(target_os = "linux")]
-                        edid_supported: crate::video::edid::supported_for_device(
-                            &d.path,
-                            d.bridge_kind.as_deref(),
-                        ),
+                        edid_supported: edid_model.is_some()
+                            || crate::video::edid::supported_for_device(
+                                &d.path,
+                                d.bridge_kind.as_deref(),
+                            ),
                         bridge_kind: d.bridge_kind,
                     }
                 })

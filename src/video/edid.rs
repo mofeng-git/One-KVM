@@ -74,28 +74,30 @@ pub fn current_for_device(video_path: &Path, bridge_kind: Option<&str>) -> Optio
 /// 校验并归一化：空串表示恢复驱动内置 EDID；否则必须是 512 个 hex 字符、
 /// 每 128 字节块校验和为 0。
 pub fn normalize(edid: &str) -> Result<String, String> {
-    let t: String = edid.chars().filter(|c| !c.is_whitespace()).collect();
-    if t.is_empty() {
+    if edid.is_empty() {
         return Ok(String::new());
     }
+    let t: String = edid.chars().filter(|c| !c.is_whitespace()).collect();
     if t.len() != 512 {
         return Err(format!(
             "需要 512 个十六进制字符（256 字节 EDID），当前 {}",
             t.len()
         ));
     }
-    if !t.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("EDID 含非十六进制字符".to_string());
+    validate_bytes(&decode_hex(&t)?)?;
+    Ok(t.to_ascii_lowercase())
+}
+
+pub(crate) fn validate_bytes(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() != 256 || bytes[..8] != [0, 255, 255, 255, 255, 255, 255, 0] || bytes[126] != 1 {
+        return Err("Expected a 256-byte EDID with one extension".into());
     }
-    let bytes: Vec<u8> = (0..256)
-        .map(|i| u8::from_str_radix(&t[i * 2..i * 2 + 2], 16).unwrap())
-        .collect();
     for (i, block) in bytes.chunks(128).enumerate() {
         if block.iter().map(|b| *b as u32).sum::<u32>() % 256 != 0 {
             return Err(format!("EDID 第 {} 块校验和错误", i));
         }
     }
-    Ok(t.to_ascii_lowercase())
+    Ok(())
 }
 
 /// 应用 EDID 到指定采集设备。空串恢复驱动内置 EDID。
@@ -120,9 +122,9 @@ pub fn apply_for_device(
 
 fn apply_rk628(normalized: &str) -> Result<(), String> {
     let payload = if normalized.is_empty() {
-        "default".to_string()
+        "default"
     } else {
-        normalized.to_string()
+        normalized
     };
     fs::write(RK628_SYSFS, payload).map_err(|error| format!("写入 {RK628_SYSFS} 失败: {error}"))
 }
@@ -203,7 +205,7 @@ fn hdmirx_read_edid(video_path: &Path) -> Result<Option<String>, String> {
         Ok(_) => {
             let len = (request.blocks as usize).min(blocks) * EDID_BLOCK_SIZE;
             bytes.truncate(len);
-            Ok(Some(bytes.iter().map(|b| format!("{b:02x}")).collect()))
+            Ok(Some(encode_hex(&bytes)))
         }
         Err(error) => Err(format!(
             "VIDIOC_G_EDID {} 失败: {}",
@@ -221,15 +223,23 @@ fn open_video_device(video_path: &Path) -> Result<File, String> {
         .map_err(|error| format!("打开 {} 失败: {error}", video_path.display()))
 }
 
-fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    hex
+}
+
+pub(crate) fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
     if hex.len() % 2 != 0 {
         return Err("EDID hex 长度必须为偶数".to_string());
     }
-    (0..hex.len() / 2)
-        .map(|i| {
-            u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-                .map_err(|_| format!("EDID hex 非法字符: {}", &hex[i * 2..i * 2 + 2]))
-        })
+    let digit = |b: u8| (b as char).to_digit(16).ok_or("EDID 含非十六进制字符");
+    hex.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| Ok(((digit(pair[0])? << 4) | digit(pair[1])?) as u8))
         .collect()
 }
 
@@ -239,27 +249,55 @@ mod tests {
 
     #[test]
     fn v4l2_edid_struct_layout() {
-        assert_eq!(std::mem::size_of::<V4l2Edid>(), 40);
-        assert_eq!(std::mem::align_of::<V4l2Edid>(), 8);
+        assert_eq!(
+            std::mem::size_of::<V4l2Edid>(),
+            32 + std::mem::size_of::<*mut u8>()
+        );
+        assert_eq!(
+            std::mem::align_of::<V4l2Edid>(),
+            std::mem::align_of::<*mut u8>()
+        );
+    }
+
+    fn valid_edid() -> [u8; 256] {
+        let mut bytes = [0u8; 256];
+        bytes[1..7].fill(255);
+        bytes[126] = 1;
+        bytes[127] = 5;
+        bytes
     }
 
     #[test]
     fn normalize_accepts_valid_256_byte_edid() {
-        let mut edid = vec![0u8; 256];
-        edid[0] = 0x00;
-        edid[126] = 1;
-        edid[127] = (256 - (edid[..127].iter().map(|b| *b as u32).sum::<u32>() % 256)) as u8;
-        edid[255] = (256 - (edid[128..255].iter().map(|b| *b as u32).sum::<u32>() % 256)) as u8;
-        let hex: String = edid.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(normalize(&hex).unwrap(), hex);
+        let hex = encode_hex(&valid_edid());
+        assert_eq!(
+            normalize(&format!(" {}\n", hex.to_uppercase())).unwrap(),
+            hex
+        );
         assert_eq!(normalize("").unwrap(), "");
+        assert!(normalize("  ").is_err());
     }
 
     #[test]
     fn normalize_rejects_bad_checksum() {
-        let mut hex = "00".repeat(256);
-        hex.replace_range(0..2, "01");
-        assert!(normalize(&hex).is_err());
+        let bytes = valid_edid();
+        assert!(validate_bytes(&bytes).is_ok());
+        for offset in [20, 180] {
+            let mut invalid = bytes;
+            invalid[offset] ^= 1;
+            assert!(validate_bytes(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_header_and_extension_count_are_rejected_even_with_valid_checksums() {
+        assert!(normalize(&"00".repeat(256)).is_err());
+        let mut bytes = [0u8; 256];
+        bytes[1..7].fill(255);
+        bytes[127] = 6;
+        assert!(validate_bytes(&bytes).is_err());
+        assert!(decode_hex("a中").is_err());
+        assert!(decode_hex("+1").is_err());
     }
 
     #[test]

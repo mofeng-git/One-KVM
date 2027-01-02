@@ -139,6 +139,7 @@ mod video_config_update_tests {
     #[test]
     fn source_following_parameters_are_silently_discarded() {
         let mut update = VideoConfigUpdate {
+            edid: Some(String::new()),
             device: Some("/dev/video0".to_string()),
             format: Some("MJPEG".to_string()),
             width: Some(7680),
@@ -154,6 +155,7 @@ mod video_config_update_tests {
         assert!(update.height.is_none());
         assert!(update.fps.is_none());
         assert_eq!(update.quality, Some(90));
+        assert_eq!(update.edid.as_deref(), Some(""));
         assert!(update.validate().is_ok());
     }
 }

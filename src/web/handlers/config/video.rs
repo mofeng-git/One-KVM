@@ -25,8 +25,8 @@ pub async fn update_video_config(
         return Err(AppError::BadRequest("EDID switching requires Linux".into()));
     }
     #[cfg(target_os = "linux")]
-    if let Some(ref edid) = req.edid {
-        crate::video::edid::normalize(edid)
+    if let Some(edid) = &mut req.edid {
+        *edid = crate::video::edid::normalize(edid)
             .map_err(|error| AppError::BadRequest(format!("EDID: {error}")))?;
     }
     if let Some(path) = selected_path {
@@ -52,8 +52,6 @@ pub async fn update_video_config(
     let _apply_guard = try_apply_lock(&state.config_apply_locks.video, "video")?;
 
     let current = state.config.get();
-    #[cfg(target_os = "linux")]
-    let old_edid = current.video.edid.clone();
     let mut new_video_config = current.video.clone();
     req.apply_to(&mut new_video_config);
     if current.targets.is_some() && new_video_config.explicit_device().is_none() {
@@ -61,53 +59,42 @@ pub async fn update_video_config(
             "Select a capture device for this computer".into(),
         ));
     }
+    // Compatibility for older clients. Never fall back to a different
+    // capture device when the requested node is missing.
+    #[cfg(target_os = "linux")]
+    let legacy_bridge = if req.edid.is_some() && new_video_config.edid != current.video.edid {
+        let devices = state.stream_manager.list_devices().await?;
+        let device = devices
+            .iter()
+            .find(|d| {
+                new_video_config
+                    .device
+                    .as_deref()
+                    .is_none_or(|path| crate::video::device::same_device_path(&d.path, path))
+                    && crate::video::edid::supported_for_device(&d.path, d.bridge_kind.as_deref())
+            })
+            .ok_or_else(|| AppError::BadRequest("EDID device unavailable".into()))?;
+        crate::video::edid::apply_for_device(
+            &device.path,
+            device.bridge_kind.as_deref(),
+            &new_video_config.edid,
+        )
+        .map_err(AppError::VideoError)?;
+        device.bridge_kind.clone()
+    } else {
+        None
+    };
     state
         .config
-        .update(|config| config.video = new_video_config.clone())
+        .update(|config| {
+            #[cfg(target_os = "linux")]
+            if let Some(profile) = legacy_bridge.and_then(|key| config.edid_profiles.get_mut(&key))
+            {
+                profile.selected.clone_from(&new_video_config.edid);
+            }
+            config.video = new_video_config.clone();
+        })
         .await?;
-
-    #[cfg(target_os = "linux")]
-    if new_video_config.edid != old_edid {
-        let devices = state.stream_manager.list_devices().await.unwrap_or_default();
-        let target = new_video_config
-            .device
-            .as_deref()
-            .and_then(|path| {
-                devices.iter().find(|device| crate::video::device::same_device_path(&device.path, path))
-            })
-            .or_else(|| {
-                devices.iter().find(|device| {
-                    crate::video::edid::supported_for_device(&device.path, device.bridge_kind.as_deref())
-                })
-            });
-        if let Some(device) = target {
-            if crate::video::edid::supported_for_device(&device.path, device.bridge_kind.as_deref()) {
-                if let Err(error) = crate::video::edid::apply_for_device(
-                    &device.path,
-                    device.bridge_kind.as_deref(),
-                    &new_video_config.edid,
-                ) {
-                    tracing::warn!("edid: failed to apply: {}", error);
-                }
-            } else {
-                tracing::warn!(
-                    "edid: device {} ({}) does not support EDID switching",
-                    device.path.display(),
-                    device.bridge_kind.as_deref().unwrap_or("unknown")
-                );
-            }
-        } else if crate::video::edid::rk628_available() {
-            if let Err(error) = crate::video::edid::apply_for_device(
-                std::path::Path::new("/dev/video0"),
-                Some("rk628"),
-                &new_video_config.edid,
-            ) {
-                tracing::warn!("edid: failed to apply (rk628 fallback): {}", error);
-            }
-        } else {
-            tracing::warn!("edid: no EDID-capable video device found");
-        }
-    }
 
     apply_video_config(&state, &new_video_config).await?;
     crate::targets::sync_active_target(&state.config).await;

@@ -1,5 +1,7 @@
 #[cfg(target_os = "linux")]
 pub(super) mod capture_settings;
+#[cfg(target_os = "linux")]
+pub(super) mod edid;
 pub mod config;
 pub mod devices;
 pub mod targets;

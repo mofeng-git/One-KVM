@@ -100,16 +100,53 @@ impl Device {
         Some(node)
     }
 
+    fn supports_tuning(&self) -> bool {
+        self.strategy != Strategy::SuperSpeed && matches!(self.model, "MS2109" | "MS2131")
+    }
+
     pub fn can_tune(&self) -> bool {
-        self.strategy != Strategy::SuperSpeed
-            && matches!(self.model, "MS2109" | "MS2131")
-            && self.open().is_ok()
+        self.supports_tuning() && self.open().is_ok()
     }
 
     pub fn open(&self) -> Result<Card> {
         if self.strategy == Strategy::SuperSpeed {
             return Err(invalid("SuperSpeed tuning does not use HID"));
         }
+        self.open_hid()
+    }
+
+    pub fn edid_session(&self) -> Result<String> {
+        // devnum changes when a different card is plugged into the same port.
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        let number = fs::read_to_string(self.usb.join("devnum"))?;
+        Ok(format!("{}:{}", boot.trim(), number.trim()))
+    }
+
+    fn supports_edid(&self) -> bool {
+        self.strategy == Strategy::A7
+            || fs::read_to_string(self.usb.join("bcdDevice"))
+                .is_ok_and(|rev| matches!(rev.trim(), "2100" | "3100"))
+    }
+
+    pub fn open_edid(&self) -> Result<Card> {
+        if !self.supports_edid() {
+            return Err(invalid("Unsupported MS213x revision"));
+        }
+        self.open_hid()
+    }
+
+    // Both capabilities use the same HID node and firmware signature.
+    pub fn probe_hid(&self) -> (bool, bool) {
+        let tuning = self.supports_tuning();
+        let edid = self.supports_edid() && self.edid_session().is_ok();
+        if (tuning || edid) && self.open_hid().is_ok() {
+            (tuning, edid)
+        } else {
+            (false, false)
+        }
+    }
+
+    fn open_hid(&self) -> Result<Card> {
         use std::os::unix::{fs::MetadataExt, fs::OpenOptionsExt};
         let fd = File::options()
             .read(true)
@@ -132,6 +169,10 @@ impl Device {
             return Err(invalid("Capture device changed"));
         }
         let card = Card(fd, self.strategy, self.verified_ms2131());
+        if self.strategy == Strategy::SuperSpeed {
+            card.expect(0xf000, &[0xff, 0xff, 0xff, 0x00])?;
+            return Ok(card);
+        }
         if self.strategy == Strategy::HighSpeed {
             card.expect(0xf000, &[0xff, 0xff, 0xff, 0xfc])?;
             return Ok(card);
@@ -192,6 +233,55 @@ impl Card {
         }
         Ok(())
     }
+    // Only the volatile DDC window is writable. The MS213x flash EDID
+    // address is unrelated to this XDATA window. No firmware commands.
+    pub fn edid(&self, change: Option<(&[u8], &[u8])>) -> Result<Vec<u8>> {
+        let (gate, bit, base) = match self.1 {
+            Strategy::A7 => (0xf819, 1, 0xfb00),
+            Strategy::HighSpeed | Strategy::SuperSpeed => (0xf062, 0x80, 0xf900),
+        };
+        let old = self.read(gate)?;
+        if old & bit != 0 {
+            return Err(invalid("EDID RAM busy"));
+        }
+        let result = (|| {
+            self.write(gate, old | bit)?;
+            self.expect(gate, &[old | bit])?;
+            let before: Vec<u8> = (0..256)
+                .map(|i| self.read(base + i))
+                .collect::<Result<_>>()?;
+            crate::video::edid::validate_bytes(&before).map_err(io::Error::other)?;
+            let Some((expected, next)) = change else {
+                return Ok(before);
+            };
+            if before != expected {
+                return Err(invalid("Device EDID changed. Refresh before applying."));
+            }
+            crate::video::edid::validate_bytes(next).map_err(io::Error::other)?;
+            let replace = |data: &[u8]| {
+                for (i, (&a, &b)) in before.iter().zip(next).enumerate() {
+                    if a != b {
+                        self.write(base + i as u16, data[i])?;
+                    }
+                }
+                self.expect(base, data)
+            };
+            if let Err(e) = replace(next) {
+                replace(&before).map_err(|_| invalid("EDID rollback failed. Reconnect USB."))?;
+                return Err(e);
+            }
+            Ok(next.to_vec())
+        })();
+        let release = || {
+            self.write(gate, old)
+                .and_then(|_| self.expect(gate, &[old]))
+        };
+        release()
+            .or_else(|_| release())
+            .map_err(|_| invalid("EDID gate restore failed. Reconnect USB."))?;
+        result
+    }
+
     fn latch(&self) -> Result<()> {
         self.write(0xfd00, 1)?;
         std::thread::sleep(Duration::from_millis(80));

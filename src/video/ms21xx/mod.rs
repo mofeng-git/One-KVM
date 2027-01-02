@@ -67,14 +67,42 @@ pub(crate) fn initialize(profiles: &BTreeMap<String, Profile>) {
     }
 }
 
-pub(crate) fn supported(path: &Path) -> Option<&'static str> {
+pub(crate) fn edid_device(path: &Path) -> Option<(String, String)> {
     let device = Device::find(path)?;
-    let s = slot(&device.key);
-    let _guard = s.lock();
-    if !device.can_tune() && !crate::video::capture::usb_bulk::supported(path) {
-        return None;
+    let session = device.edid_session().ok()?;
+    Some((device.key, session))
+}
+
+pub(crate) fn edid(
+    path: &Path,
+    key: &str,
+    session: &str,
+    change: Option<(&[u8], &[u8])>,
+) -> Result<Vec<u8>> {
+    let slot = slot(key);
+    let _guard = slot.lock();
+    let dev = Device::find(path)
+        .filter(|d| d.key == key)
+        .ok_or_else(|| io::Error::other("Capture device changed"))?;
+    let card = dev.open_edid()?;
+    if dev.edid_session()? != session {
+        return Err(io::Error::other("Capture card reconnected. Refresh first."));
     }
-    Some(device.model)
+    card.edid(change)
+}
+
+pub(crate) fn capabilities(path: &Path) -> (Option<&'static str>, Option<&'static str>) {
+    let Some(device) = Device::find(path) else {
+        return (None, None);
+    };
+    let slot = slot(&device.key);
+    let _guard = slot.lock();
+    let (tuning, edid) = device.probe_hid();
+    let settings = tuning || crate::video::capture::usb_bulk::supported(path);
+    (
+        settings.then_some(device.model),
+        edid.then_some(device.model),
+    )
 }
 
 pub(crate) fn validate(p: &Profile) -> Result<()> {

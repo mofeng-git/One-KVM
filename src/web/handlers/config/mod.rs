@@ -53,6 +53,8 @@ fn sanitize_config_for_api(config: &mut AppConfig) {
     // single-target controller.
     config.targets = None;
     config.capture_profiles.clear();
+    config.edid_profiles.clear();
+    config.edid_presets.clear();
 }
 
 pub async fn get_all_config(State(state): State<Arc<AppState>>) -> Json<AppConfig> {

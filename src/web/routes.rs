@@ -194,12 +194,23 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/devices/atx", get(handlers::devices::list_atx_devices));
 
     #[cfg(target_os = "linux")]
-    let user_routes = user_routes.route(
-        "/video/device-settings",
-        get(handlers::capture_settings::get)
-            .put(handlers::capture_settings::save)
-            .layer(DefaultBodyLimit::max(4096)),
-    );
+    let user_routes = user_routes
+        .route(
+            "/video/edid",
+            get(handlers::edid::get)
+                .put(handlers::edid::apply)
+                .layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/video/edid/presets",
+            axum::routing::put(handlers::edid::edit_preset).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/video/device-settings",
+            get(handlers::capture_settings::get)
+                .put(handlers::capture_settings::save)
+                .layer(DefaultBodyLimit::max(4096)),
+        );
 
     #[cfg(feature = "mcp")]
     let user_routes = user_routes.route(

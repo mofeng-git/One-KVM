@@ -1,5 +1,18 @@
 import { settingsUiZh } from './settings-ui'
 export default {
+  edid: {
+    capture: '采集参数', current: '设备当前 EDID', preset: 'EDID 预设', default: '恢复设备默认',
+    backup: '首次修改前的备份', builtins: '内置预设', mine: '我的预设', reading: '正在读取设备 EDID…',
+    add: '添加预设', name: '预设名称', rename: '重命名', remove: '删除预设「{name}」？设备当前的 EDID 将保持不变。',
+    active: '当前 EDID', signal: 'HDMI 输入', fill: '填充当前 EDID', hex: '粘贴 512 位十六进制数据，可包含空格和换行',
+    details: 'EDID 详情', display: '显示器', color: '色彩格式', version: '版本', channels: '{n} 声道',
+    resolutions: '支持的分辨率和刷新率', raw: '原始 HEX', copyHex: '复制 HEX', unspecified: '未声明',
+    invalid: '需要 256 字节 EDID，请检查文件头、扩展块和校验和。', duplicate: '名称已存在',
+    timing: '首个详细时序', audio: '音频', valid: '校验通过', apply: '应用 EDID',
+    applied: '已写入并回读设备 EDID', librarySaved: '预设库已更新，设备未更改',
+    usbHint: '仅修改本次 USB 连接的 EDID，不刷写固件。恢复默认会还原首次修改前的备份。若电脑未识别变化，请重插 HDMI；断开 USB 供电可复原。',
+    rkHint: '应用后 HDMI 可能短暂黑屏。恢复默认将使用驱动内置的 EDID。',
+  },
   captureCard: {
     title: '高级设备配置', boost: '性能增强',
     warning: '实验性功能',

@@ -149,41 +149,51 @@ async fn main() -> anyhow::Result<()> {
     let state = runtime.state().clone();
 
     #[cfg(target_os = "linux")]
-    if !config.video.edid.is_empty() {
-        let edid = config.video.edid.clone();
-        let configured_device = config.video.device.clone();
-        let edid_state = state.clone();
+    if !config.video.edid.is_empty()
+        || config
+            .edid_profiles
+            .values()
+            .any(|p| p.session.is_empty() && !p.selected.is_empty())
+    {
+        let state = state.clone();
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            let devices = match edid_state.stream_manager.list_devices().await {
+            let _guard = state.config_apply_locks.video.lock().await;
+            let config = state.config.get();
+            let devices = match state.stream_manager.list_devices().await {
                 Ok(devices) => devices,
                 Err(error) => {
-                    tracing::warn!("edid: failed to list devices for saved EDID: {}", error);
+                    tracing::warn!("edid: failed to enumerate inputs: {error}");
                     return;
                 }
             };
-            let target = configured_device
-                .as_deref()
-                .and_then(|path| {
-                    devices
-                        .iter()
-                        .find(|device| one_kvm::video::device::same_device_path(&device.path, path))
-                })
-                .or_else(|| {
-                    devices.iter().find(|device| {
-                        one_kvm::video::edid::supported_for_device(&device.path, device.bridge_kind.as_deref())
-                    })
-                });
-            let Some(device) = target else {
-                tracing::warn!("edid: no EDID-capable video device found for saved EDID");
-                return;
-            };
-            if !one_kvm::video::edid::supported_for_device(&device.path, device.bridge_kind.as_deref()) {
-                tracing::warn!("edid: device {} does not support EDID switching", device.path.display());
-                return;
-            }
-            if let Err(error) = one_kvm::video::edid::apply_for_device(&device.path, device.bridge_kind.as_deref(), &edid) {
-                tracing::warn!("edid: failed to apply saved EDID: {}", error);
+            // USB overrides live only for the current connection. Never apply a
+            // legacy controller-wide value to another input after renumbering.
+            let mut legacy_used = false;
+            for device in devices {
+                let Some(kind) = device.bridge_kind.as_deref() else {
+                    continue;
+                };
+                if !one_kvm::video::edid::supported_for_device(&device.path, Some(kind)) {
+                    continue;
+                }
+                let legacy_target = !legacy_used
+                    && config.video.device.as_deref().is_none_or(|path| {
+                        one_kvm::video::device::same_device_path(&device.path, path)
+                    });
+                legacy_used |= legacy_target;
+                let selected = match config.edid_profiles.get(kind) {
+                    Some(profile) => &profile.selected,
+                    None if legacy_target => &config.video.edid,
+                    None => continue,
+                };
+                if !selected.is_empty() {
+                    if let Err(error) =
+                        one_kvm::video::edid::apply_for_device(&device.path, Some(kind), selected)
+                    {
+                        tracing::warn!("edid: failed to restore {kind}: {error}");
+                    }
+                }
             }
         });
     }

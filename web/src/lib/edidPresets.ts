@@ -9,7 +9,7 @@ export interface EdidPreset {
 export const edidPresets: EdidPreset[] = [
   {
     id: 'one-kvm-1080p',
-    name: 'One-KVM 1080p60hz',
+    name: 'One-KVM 1080p 60 Hz',
     hex:
       '00ffffffffffff003dcb0100010000000124010380341d782acd25a3574b9f270d50542108008100818081409500a9c0' +
       'a940b300d100023a801871382d40582c450008222100001e000000100000000000000000000000000000000000fd0018' +
@@ -20,7 +20,7 @@ export const edidPresets: EdidPreset[] = [
   },
   {
     id: 'one-kvm-2k',
-    name: 'One-KVM 2k60hz',
+    name: 'One-KVM 1440p 60 Hz',
     hex:
       '00ffffffffffff003dcb0100010000000124010380341d782acd25a3574b9f270d50542108008100818081409500a9c0' +
       'a940b300d100565e00a0a0a029503020350008222100001e000000100000000000000000000000000000000000fd0018' +
@@ -31,7 +31,7 @@ export const edidPresets: EdidPreset[] = [
   },
   {
     id: 'one-kvm-4k',
-    name: 'One-KVM 4k30hz',
+    name: 'One-KVM 4K 30 Hz',
     hex:
       '00ffffffffffff003dcb01000100000001240103807844780acf74a3574cb02309484c2108008100818081409500a9c0' +
       'a940b300d10004740030f2705a80b0588a00c48e2100001e565e00a0a0a029503020350050120000001e000000fd0018' +
@@ -43,7 +43,7 @@ export const edidPresets: EdidPreset[] = [
 
   {
     id: 'one-kvm-4k60',
-    name: 'One-KVM 4k60hz (RK3588)',
+    name: 'One-KVM 4K 60 Hz (RK3588)',
     bridgeKind: 'rkhdmirx',
     hex:
       '00ffffffffffff003dcb01000100000001240103807844780acf74a3574cb02309484c2108008100' +
@@ -57,7 +57,7 @@ export const edidPresets: EdidPreset[] = [
 
   {
     id: 'tongfang-1080p',
-    name: 'TF2421 1080p60hz',
+    name: 'TF2421 1080p 60 Hz',
     hex:
       '00ffffffffffff0050c32124010101011e1d010380351d782ea135a35b4fa327115054bfef80b300a940a9c0950090408180' +
       '814081c0023a801871382d40582c45000f282100001e000000ff003131393330313730303030310a000000fd00324b1e5311' +
@@ -68,7 +68,7 @@ export const edidPresets: EdidPreset[] = [
   },
   {
     id: 'dell-1080p',
-    name: 'DELL 1080p60hz',
+    name: 'DELL 1080p 60 Hz',
     hex:
       '00ffffffffffff0010ac132045393639201e0103803c22782acd25a3574b9f270d5054a54b00714f8180a9c0d1c00101' +
       '010101010101023a801871382d40582c450056502100001e000000ff00335335475132330a2020202020000000fc0044' +

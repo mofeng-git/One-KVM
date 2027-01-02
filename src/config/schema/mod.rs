@@ -23,6 +23,13 @@ pub use uac::*;
 pub use watchdog::*;
 pub use web::*;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EdidProfile {
+    pub session: String,
+    pub original: String,
+    pub selected: String,
+}
+
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,6 +41,12 @@ pub struct AppConfig {
     #[typeshare(skip)]
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub capture_profiles: std::collections::BTreeMap<String, CaptureProfile>,
+    #[typeshare(skip)]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub edid_profiles: std::collections::BTreeMap<String, EdidProfile>,
+    #[typeshare(skip)]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub edid_presets: std::collections::BTreeMap<String, String>,
     pub hid: HidConfig,
     pub otg_network: OtgNetworkConfig,
     pub msd: MsdConfig,

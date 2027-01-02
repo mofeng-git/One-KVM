@@ -727,6 +727,7 @@ export interface VideoDevice {
   input_status: VideoInputStatus
   bridge_kind?: string | null
   edid_supported: boolean
+  edid_model?: VideoDevice['tuning_model']
 }
 
 export interface DeviceList {

@@ -455,7 +455,7 @@ async function wake() {
           <div class="settings-field space-y-2">
             <div class="flex items-center justify-between">
               <Label :for="`target-${targetId}-video`">{{ t('targets.videoDevice') }}</Label>
-              <Button v-if="selectedDevice?.tuning_model" variant="ghost" size="icon-sm"
+              <Button v-if="selectedDevice?.tuning_model || selectedDevice?.edid_supported" variant="ghost" size="icon-sm"
                 :title="t('captureCard.title')" :aria-label="t('captureCard.title')" @click="settingsFor = selectedDevice">
                 <Settings />
               </Button>

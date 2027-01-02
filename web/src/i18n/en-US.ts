@@ -1,5 +1,18 @@
 import { settingsUiEn } from './settings-ui'
 export default {
+  edid: {
+    capture: 'Capture', current: 'Current device EDID', preset: 'EDID preset', default: 'Restore device default',
+    backup: 'Backup before first change', builtins: 'Built-in presets', mine: 'My presets', reading: 'Reading device EDID…',
+    add: 'Add preset', name: 'Preset name', rename: 'Rename', remove: 'Delete “{name}”? The device EDID will stay unchanged.',
+    active: 'Active EDID', signal: 'HDMI input', fill: 'Fill from current EDID', hex: 'Paste 512 hex digits. Spaces and line breaks are allowed.',
+    details: 'EDID details', display: 'Display', color: 'Color formats', version: 'Version', channels: '{n} ch',
+    resolutions: 'Supported resolutions and refresh rates', raw: 'Raw HEX', copyHex: 'Copy HEX', unspecified: 'Not advertised',
+    invalid: 'Expected a 256-byte EDID. Check the header, extension and checksums.', duplicate: 'Name already in use',
+    timing: 'First detailed timing', audio: 'Audio', valid: 'Verified', apply: 'Apply EDID',
+    applied: 'Device EDID written and read back', librarySaved: 'Preset library updated. Device unchanged.',
+    usbHint: 'Temporary for this USB connection. Restore returns to the first backup. Reconnect HDMI if the source does not detect the change. Disconnect USB power to reset.',
+    rkHint: 'HDMI may briefly go blank. Restore uses the built-in driver EDID.',
+  },
   captureCard: {
     title: 'Advanced device settings', boost: 'Performance',
     warning: 'Experimental feature',
