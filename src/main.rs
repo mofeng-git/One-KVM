@@ -148,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
     let config = runtime.config();
     let state = runtime.state().clone();
 
+    #[cfg(target_os = "linux")]
     if !config.video.edid.is_empty() {
         let edid = config.video.edid.clone();
         let configured_device = config.video.device.clone();

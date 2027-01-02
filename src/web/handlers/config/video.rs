@@ -20,6 +20,11 @@ pub async fn update_video_config(
         .device
         .clone()
         .or_else(|| state.config.get().video.device.clone());
+    #[cfg(not(target_os = "linux"))]
+    if req.edid.as_deref().is_some_and(|value| !value.is_empty()) {
+        return Err(AppError::BadRequest("EDID switching requires Linux".into()));
+    }
+    #[cfg(target_os = "linux")]
     if let Some(ref edid) = req.edid {
         crate::video::edid::normalize(edid)
             .map_err(|error| AppError::BadRequest(format!("EDID: {error}")))?;
@@ -47,6 +52,7 @@ pub async fn update_video_config(
     let _apply_guard = try_apply_lock(&state.config_apply_locks.video, "video")?;
 
     let current = state.config.get();
+    #[cfg(target_os = "linux")]
     let old_edid = current.video.edid.clone();
     let mut new_video_config = current.video.clone();
     req.apply_to(&mut new_video_config);
@@ -60,6 +66,7 @@ pub async fn update_video_config(
         .update(|config| config.video = new_video_config.clone())
         .await?;
 
+    #[cfg(target_os = "linux")]
     if new_video_config.edid != old_edid {
         let devices = state.stream_manager.list_devices().await.unwrap_or_default();
         let target = new_video_config

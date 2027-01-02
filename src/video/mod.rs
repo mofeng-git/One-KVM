@@ -9,6 +9,7 @@ pub mod capture_keep_alive;
 pub mod codec;
 pub mod codec_constraints;
 pub mod device;
+#[cfg(target_os = "linux")]
 pub mod edid;
 pub mod format;
 pub mod frame;
